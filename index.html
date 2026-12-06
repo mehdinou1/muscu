@@ -113,9 +113,9 @@ label.ck{display:flex;gap:12px;align-items:center;padding:8px 0;font-weight:600}
 .stw{flex:1;min-width:0}
 .stw small{display:block;font-size:11px;color:var(--mut);text-align:center;margin-bottom:3px;font-weight:600}
 .stp{display:flex;align-items:stretch;border:1px solid var(--ln);border-radius:10px;overflow:hidden;background:var(--in)}
-.stp button{width:36px;flex:none;border:0;background:none;font-size:22px;font-weight:600;color:var(--tx)}
+.stp button{width:32px;flex:none;border:0;background:none;font-size:22px;font-weight:600;color:var(--tx)}
 .stp button:active{background:var(--ln)}
-.stp input{flex:1;min-width:0;width:100%;border:0;border-radius:0;text-align:center;font-size:19px;font-weight:700;padding:9px 0;background:none}
+.stp input{flex:1;min-width:0;width:100%;border:0;border-radius:0;text-align:center;font-size:18px;font-weight:700;padding:9px 0;background:none;letter-spacing:-.3px}
 .chk{flex:none;width:48px;height:46px;border-radius:10px;border:2px solid var(--ln);background:var(--in);color:var(--mut);font-size:22px;font-weight:800}
 .done .chk{background:var(--ok);color:#fff;border-color:var(--ok)}
 .mini{border:1px dashed var(--ln);background:none;color:var(--mut);border-radius:10px;padding:9px 12px;font-size:14px;font-weight:600}
@@ -207,12 +207,18 @@ function ringSVG(frac, size, sw, color, label, aria) {
 }
 
 /* ================= Programme par défaut ================= */
-function seedPrograms() {
+function seedPrograms(withOld) {
   const F = (id, name, hint) => ({id, name, type:'force', nsets:2, step:2.5, hint:hint || ''});
   const S8 = (sec, id, name) => ({sec, id, name, type:'reps', nsets:1, repMin:8, repMax:8, pct:80, step:1});
   const R6 = (sec, id, name, variants) => ({sec, id, name, type:'reps', nsets:1, repMin:6, repMax:6, step:1, variants});
   const HO = (sec, id, name, variants, s) => ({sec, id, name, type:'hold', nsets:3, repMin:s || 4, repMax:s || 4, step:1, variants});
+  const C = (id, name, extra) => ({id, name, type:'cycle', step:2.5, ...(extra || {})});
+  const base = () => [C('dc','Développé couché',{hint:'Seul : barres de sécurité ou haltères'}), C('tirage','Tirage sur ventre'), C('dmil','Développé militaire'),
+    C('tractions','Tractions bras écartés',{lest:true, step:1.25, hint:'Charge = lest'}), C('dips','Dips large',{lest:true, step:1.25, hint:'Charge = lest'})];
   return [
+    {id:'forceA', name:'Force A · lourde', profile:'heavy', perWeek:1, rest:240, warmup:"10' élastique + séries d'approche", stretch:"Étirements 15'",
+      exercises:[...base(), {id:'cordes', name:'Cordes', type:'reps', nsets:1, repMin:'', repMax:'', load:4, step:1, hint:'4 kg / sans charge'}]},
+    {id:'forceB', name:'Force B · 3 en 1', profile:'tempo', perWeek:1, rest:150, warmup:"10' élastique + séries d'approche", stretch:"Étirements 15'", exercises:base()},
     {id:'force', name:'Force max', perWeek:2, rest:180, warmup:"10' élastique / échauffement +++", stretch:"Étirements 15'", exercises:[
       F('dc','Développé couché'), F('tirage','Tirage sur ventre'), F('dmil','Développé militaire'),
       F('tractions','Tractions bras écartés','Charge = lest'), F('dips','Dips large','Charge = lest'),
@@ -233,7 +239,7 @@ function seedPrograms() {
       S8('Adduction','add_vav','Série adduction aux vis-à-vis'),
       R6('Adduction','rem_croix','Remontée croix',['RDOT','Vis-à-vis']),
       HO('Adduction','croix','Croix aux RDOT',null,3)]}
-  ];
+  ].filter(p => p.id !== 'force' || withOld);
 }
 
 /* ================= Stockage ================= */
@@ -247,6 +253,14 @@ if (!db.settings) db.settings = {};
 if (!db.orm || typeof db.orm !== 'object') db.orm = {};
 // migration : ancien « target » → fourchette repMin / repMax
 for (const p of db.programs) for (const d of p.exercises) if (d.type !== 'force' && d.repMin === undefined) { d.repMin = d.target ?? ''; d.repMax = d.target ?? ''; delete d.target; }
+// migration : l'ancien protocole devient une copie, Force A et Force B sont ajoutés
+if (!db.settings.abv) {
+  db.settings.abv = 1;
+  const old = db.programs.find(p => p.id === 'force');
+  if (old) { old.name = 'Force max (ancien protocole)'; old.perWeek = ''; delete old.cycle; db.programs = db.programs.filter(p => p !== old).concat(old); }
+  const fresh = seedPrograms().filter(p => p.profile);
+  for (const np of fresh.reverse()) if (!db.programs.find(p => p.id === np.id)) db.programs.unshift(np);
+}
 function syncLibrary() { for (const p of db.programs) for (const d of p.exercises) if (!db.library.find(l => l.id === d.id)) db.library.push({id:d.id, name:d.name}); }
 syncLibrary();
 let draft = null; try { draft = JSON.parse(localStorage.getItem(DKEY)); } catch (e) {}
@@ -317,6 +331,19 @@ const CYCLE_TPL = {
   7: [[82.5,'m'],[85,'m'],[87.5,'m'],[90,'m'],[92.5,'m'],[82.5,'d'],[85,'t']],
   8: [[80,'m'],[82.5,'m'],[85,'m'],[75,'d'],[87.5,'m'],[90,'m'],[92.5,'m'],[85,'t']]
 };
+const CYC = {
+  heavy: {6:[[82.5,4,4,'m'],[85,4,3,'m'],[87.5,4,3,'m'],[90,3,2,'m'],[80,3,3,'d'],[0,1,1,'t']],
+          7:[[82.5,4,4,'m'],[85,4,4,'m'],[87.5,4,3,'m'],[90,4,3,'m'],[92.5,3,2,'m'],[80,3,3,'d'],[0,1,1,'t']],
+          8:[[80,4,5,'m'],[82.5,4,4,'m'],[85,4,4,'m'],[87.5,4,3,'m'],[90,4,3,'m'],[92.5,3,2,'m'],[80,3,3,'d'],[0,1,1,'t']]},
+  tempo: {6:[[70,4,3,'m'],[72.5,4,3,'m'],[75,4,3,'m'],[77.5,3,3,'m'],[65,3,2,'d'],[60,2,3,'t']],
+          7:[[70,4,3,'m'],[72.5,4,3,'m'],[75,4,3,'m'],[77.5,4,3,'m'],[80,3,3,'m'],[65,3,2,'d'],[60,2,3,'t']],
+          8:[[67.5,4,3,'m'],[70,4,3,'m'],[72.5,4,3,'m'],[75,4,3,'m'],[77.5,4,3,'m'],[80,3,3,'m'],[65,3,2,'d'],[60,2,3,'t']]}
+};
+const PROFILES = {
+  heavy: {name:'Lourde', how:'Garde 1 à 2 reps en réserve à chaque série · repos 3 à 5 min', lest:'Prends un lest avec lequel tu pourrais faire 1 à 2 reps de plus que demandé.', need:2, def:[82.5,4,4]},
+  tempo: {name:'3 en 1', how:'Chaque rep : descente en 4 s · pause 2 s au point de blocage · remontée explosive', lest:'Prends un lest avec lequel tu pourrais faire environ 6 reps normales.', need:3, def:[70,4,3]}
+};
+const tplFor = (prof, n) => (CYC[prof] ? CYC[prof][n] : CYCLE_TPL[n].map(([pct, kind]) => [pct, null, null, kind])).map(([pct, sets, reps, kind]) => ({pct, sets, reps, kind}));
 const KIND = {m:'Montée', d:'Allègement', t:'Test 1RM'};
 const KCOL = {m:'var(--ac)', d:'var(--blue)', t:'var(--gold)'};
 const addDays = (s, n) => { const d = pdate(s); d.setDate(d.getDate() + n); return iso(d); };
@@ -325,10 +352,44 @@ function cycleAt(P, date) {
   const c = P && P.cycle; if (!c || !c.weeks || !c.weeks.length) return null;
   const n = c.weeks.length, w = Math.floor((pdate(date) - pdate(c.start)) / 864e5 / 7) + 1;
   if (w < 1 || w > n) return {w, total:n, out:true};
-  return {w, total:n, pct:num(c.weeks[w-1].pct) || 0, kind:c.weeks[w-1].kind};
+  const W = c.weeks[w-1]; return {w, total:n, pct:num(W.pct) || 0, kind:W.kind, sets:parseInt(W.sets) || null, reps:parseInt(W.reps) || null};
 }
 function ormOf(id, date) { const L = (db.orm[id] || []).filter(o => !date || o.date <= date).sort((a, b) => a.date.localeCompare(b.date)); return L[L.length - 1] || null; }
 const rnd = (x, d) => { const st = Math.min(num(d && d.step) || 2.5, 2.5); return r2(Math.round(x / st) * st); };
+function lastExIn(id, pid, excludeId) { for (const s of sorted()) if (s.id !== excludeId && s.type === pid && s.exercises[id]) return {s, e:s.exercises[id]}; return null; }
+function planCycle(d, P, date) {
+  const prof = PROFILES[P && P.profile] || PROFILES.heavy, ci = cycleAt(P, date), orm = ormOf(d.id, date), step = num(d.step) || 2.5;
+  const L = lastExIn(d.id, P && P.id, draft && draft.id), le = L && L.e;
+  let pct, sets, reps, kind = 'm';
+  if (ci && !ci.out) { pct = ci.pct; sets = ci.sets || prof.def[1]; reps = ci.reps || prof.def[2]; kind = ci.kind; } else [pct, sets, reps] = prof.def;
+  const info = {orm, pct, kind, prof:P && P.profile, cyc:!!(ci && !ci.out)};
+  if (ci) info.ci = ci;
+  const test = kind === 't' && P && P.profile === 'heavy';
+  const done = le ? le.sets.filter(s => s.done) : [];
+  const lastLoad = done.length ? Math.max(0, ...done.map(s => num(s.load) || 0)) : null;
+  const lastOk = !!le && le.sets.length > 0 && le.sets.every(s => s.done && num(s.val) != null && num(s.val) >= (setMax(s) ?? 0)) && num(le.rir) !== 0;
+  let load = '';
+  if (d.lest) {
+    if (lastLoad != null) {
+      const rir = num(le.rir);
+      load = lastLoad;
+      if (!lastOk) { load = Math.max(0, r2(lastLoad - step)); info.adj = 'down'; }
+      else if (rir != null && rir >= prof.need) { load = r2(lastLoad + step); info.adj = 'up'; }
+      else info.adj = rir == null ? 'norir' : 'same';
+      if (kind === 'd') { load = Math.max(0, r2(lastLoad - 2 * step)); info.adj = 'deload'; }
+    } else if (d.load !== undefined && d.load !== '') load = d.load;
+    if (test && orm) load = orm.v;
+  } else if (orm && pct) {
+    load = rnd(orm.v * pct / 100, d);
+    if (kind === 'm' && le && lastLoad && !lastOk && load > lastLoad) { load = lastLoad; info.hold = true; }
+    if (test) load = rnd(orm.v, d);
+  } else if (lastLoad) load = lastLoad;
+  else if (d.load !== undefined) load = d.load;
+  const n = test ? 1 : sets, rp = test ? 1 : reps;
+  const S = Array.from({length:n}, (_, i) => ({label: test ? 'Essai 1RM' : n > 1 ? `Série ${i+1}` : 'Série', unit:'reps', tmin:rp, tmax:rp,
+    obj: test ? '1 rep max' : `${rp} reps` + (!d.lest && pct && orm ? ` à ${fmt(pct)} %` : ''), load, val:rp, done:false}));
+  return {ref:'', sets:S, bump:null, info, variant: le && le.variant && (d.variants || []).includes(le.variant) ? le.variant : (d.variants && d.variants[0]) || ''};
+}
 function saveOrm(id, date, v) { const L = (db.orm[id] = (db.orm[id] || []).filter(o => o.date !== date)); L.push({date, v}); save(); }
 
 /* ================= Progression : records et charge suggérée ================= */
@@ -353,6 +414,7 @@ function topReached(e) {
 }
 function plan(d, P, date) {
   date = date || today();
+  if (d.type === 'cycle') return planCycle(d, P, date);
   const L = lastEx(d.id), le = L && L.e, step = num(d.step) || 2.5, ci = cycleAt(P, date), orm = ormOf(d.id, date);
   const info = {orm};
   if (ci) info.ci = ci;
@@ -461,23 +523,52 @@ function bumpBanner(d, e) {
   return `<div class="ban up">${icon('up', 'var(--ok)', 26)}<div><b>Charge augmentée : ${txt}</b><span>Parce que ${esc(why)}.</span><br><button class="mini s" data-act="unbump">Garder la charge d'avant</button></div></div>`;
 }
 function cycleBanner(d, e) {
-  const ci = e.info && e.info.ci; if (!ci || ci.out || !hasRef(d)) return '';
+  const ci = e.info && e.info.ci; if (!ci || ci.out || (!hasRef(d) && d.type !== 'cycle')) return '';
+  if (d.type === 'cycle') {
+    const pr = e.info.prof, o = ormOf(d.id);
+    if (ci.kind === 'd') return `<div class="ban inf">${icon('up', 'var(--blue)', 26)}<div><b>Semaine d'allègement (${ci.w}/${ci.total})</b><span>Moins de séries et des charges plus légères : tu récupères pour arriver frais au test.</span></div></div>`;
+    if (ci.kind === 't' && pr === 'tempo') return `<div class="ban inf">${icon('trophy', 'var(--gold)', 26)}<div><b>Semaine de test</b><span>Séance B légère (2 × 3 à 60 %) ou repos complet : le test du 1RM se fait en séance A.</span></div></div>`;
+    if (ci.kind === 't') return `<div class="ban inf">${icon('trophy', 'var(--gold)', 26)}<div><b>Test du ${d.lest ? 'lest max' : '1RM'}</b><span>${o && !d.lest ? `Montée : ${[[50,5],[70,3],[85,1],[92.5,1]].map(([p, r]) => `${fmt(rnd(o.v * p / 100, d))} kg × ${r}`).join(' · ')}, puis 2 à 3 essais (3 à 5 min de repos). ` : 'Monte progressivement, puis 2 à 3 essais (3 à 5 min de repos). '}Seul : barres de sécurité obligatoires. Enregistre ton résultat ci-dessous.</span></div></div>`;
+    return '';
+  }
   if (ci.kind === 'd' && d.type === 'force') return `<div class="ban inf">${icon('up', 'var(--blue)', 26)}<div><b>Semaine d'allègement (${ci.w}/${ci.total})</b><span>Charges à ${fmt(ci.pct)} % de ton 1RM et un tour sur deux : tu récupères pour mieux remonter.</span></div></div>`;
   if (ci.kind === 't') return `<div class="ban inf">${icon('trophy', 'var(--gold)', 26)}<div><b>Semaine de test 1RM</b><span>Échauffe-toi progressivement (≈ 50, 70, 85, 92 % de ton 1RM), puis 2 à 4 essais avec 3 à 5 min de repos. Enregistre ton nouveau 1RM ci-dessous.</span></div></div>`;
   return '';
 }
+function howBox(d, e) {
+  const i = e.info || {}, prof = PROFILES[i.prof] || PROFILES.heavy, o = ormOf(d.id), ci = i.ci, test = i.kind === 't' && i.prof === 'heavy';
+  const first = e.sets[0] || {}, wl = num(first.load);
+  let h = `<div class="refbox"><b style="font-size:14px">${esc(prof.name)}</b><div class="mut" style="margin-top:2px">${esc(prof.how)}</div>`;
+  if (i.cyc) h += `<div class="mut" style="margin-top:6px">Semaine ${ci.w}/${ci.total} · ${KIND[i.kind]}${test ? '' : ` · ${e.sets.length} × ${first.tmax} reps${d.lest ? '' : ` à ${fmt(i.pct)} % du 1RM`}`}</div>`;
+  else h += `<div class="mut" style="margin-top:6px">Pas de cycle en cours : ${e.sets.length} × ${first.tmax} reps${d.lest ? '' : ` à ${fmt(i.pct)} %`} par défaut.</div>`;
+  if (d.lest) {
+    const msg = {up:`Lest +${fmt(num(d.step) || 2.5)} kg : il te restait assez de marge la dernière fois.`, down:'Lest allégé : la dernière séance était trop dure (séries incomplètes ou aucune marge).',
+      same:'Même lest que la dernière fois : pas encore assez de marge pour monter.', norir:'Même lest : indique ta marge en fin d\'exercice pour que l\'appli ajuste.', deload:'Semaine d\'allègement : lest réduit.'}[i.adj];
+    h += `<div style="margin-top:8px;font-size:14px">${esc(msg || prof.lest)}</div>`;
+  } else if (!o) h += `<div style="margin-top:8px;font-size:14px">Entre ton 1RM ci-dessous : l'appli calculera tes charges toute seule.</div>`;
+  if (i.hold) h += `<div style="margin-top:8px;font-size:14px;color:var(--gold)">Charge maintenue : la séance précédente n'était pas complète (règle de sécurité).</div>`;
+  if (!d.lest && wl && !test) h += `<div class="mut" style="margin-top:8px">Échauffement : ${[[45,5],[65,3],[85,1]].map(([p, r]) => `${fmt(rnd(wl * p / 100, d))} kg × ${r}`).join(' · ')}</div>`;
+  if (d.lest && !test) h += `<div class="mut" style="margin-top:8px">Échauffement : quelques reps au poids du corps, puis 1 série courte avec la moitié du lest.</div>`;
+  return h + '</div>' + ormBox(d, e);
+}
+function rirRow(e) {
+  return `<div class="refbox"><div class="fl">Marge sur ta dernière série (reps que tu aurais encore pu faire)</div>
+    <div class="seg">${[['0','0'],['1','1'],['2','2'],['3','3 ou +']].map(([v, l]) => `<button data-act="rir" data-v="${v}" class="${String(e.rir) === v ? 'on' : ''}">${l}</button>`).join('')}</div></div>`;
+}
 function ormBox(d, e) {
-  if (!hasRef(d)) return '';
-  const o = ormOf(d.id), i = e.info || {}, ci = i.ci, test = ci && !ci.out && ci.kind === 't';
+  if (!hasRef(d) && d.type !== 'cycle') return '';
+  const o = ormOf(d.id), i = e.info || {}, ci = i.ci, test = ci && !ci.out && ci.kind === 't' && (d.type !== 'cycle' || i.prof === 'heavy');
   const open = test || !o || (draft.ormOpen || {})[d.id];
-  let line = o ? `1RM : <b>${fmt(o.v)} kg</b> <span class="mut">(${fdateS(o.date)})</span>` : '<span class="mut">Pas encore de 1RM enregistré</span>';
-  if (i.src === 'cycle') line += `<div class="mut">Semaine ${ci.w}/${ci.total} · ${KIND[ci.kind]} · réf. = ${fmt(ci.pct)} % du 1RM</div>`;
+  const L1 = d.lest ? 'Lest max (1 rep)' : '1RM';
+  let line = o ? `${L1} : <b>${fmt(o.v)} kg</b> <span class="mut">(${fdateS(o.date)})</span>` : '<span class="mut">Pas encore de 1RM enregistré</span>';
+  if (d.type === 'cycle') line += '';
+  else if (i.src === 'cycle') line += `<div class="mut">Semaine ${ci.w}/${ci.total} · ${KIND[ci.kind]} · réf. = ${fmt(ci.pct)} % du 1RM</div>`;
   else if (i.src === 'orm') line += `<div class="mut">Charges calculées sur ton 1RM</div>`;
   else if (d.type === 'force' && o && !(ci && !ci.out)) line += `<div class="mut">Lance un cycle (Réglages › programme) pour que la charge évolue chaque semaine.</div>`;
   else if (!o) line += `<div class="mut">Avec un 1RM, l'appli calcule tes charges toute seule.</div>`;
-  return `<div class="refbox" style="margin-top:0">${line}${open ? `<div class="fl" style="margin-top:10px">${test ? 'Nouveau 1RM testé' : 'Ajouter un 1RM'} (${fdateS(draft.date)})</div>
+  return `<div class="refbox" style="margin-top:0">${line}${open ? `<div class="fl" style="margin-top:10px">${test ? (d.lest ? 'Nouveau lest max testé' : 'Nouveau 1RM testé') : (d.lest ? 'Ajouter un lest max' : 'Ajouter un 1RM')} (${fdateS(draft.date)})</div>
     <div class="ormrow">${stepper('orm', (draft.ormIn || {})[d.id] ?? (o ? o.v : ''), 'kg')}<button class="mini s" data-act="ormsave" style="height:46px">Enregistrer</button></div>`
-    : `<button class="mini" data-act="ormopen" style="margin-top:8px">Nouveau 1RM ?</button>`}</div>`;
+    : `<button class="mini" data-act="ormopen" style="margin-top:8px">${d.lest ? 'Nouveau lest max ?' : 'Nouveau 1RM ?'}</button>`}</div>`;
 }
 function renderStep() {
   const n = draft.list.length;
@@ -513,6 +604,7 @@ function renderStep() {
   if (hasRef(d)) { const r = num(e.ref);
     h += `<div class="refbox"><div class="row sp wrap"><b style="font-size:14px">Charge de référence (100 %)</b><span class="mut" data-pcts>${r ? pctTxt(e.sets, r, d) : 'les charges se calculent seules'}</span></div>
       <div style="margin-top:8px;max-width:220px">${stepper('ref', e.ref, 'kg')}</div></div>` + ormBox(d, e); }
+  else if (d.type === 'cycle') h += howBox(d, e);
   e.sets.forEach((s, i) => {
     const ls = lbase[i]; let delta = '';
     if (s.done && ls) { const dl = (num(s.load) || 0) - (num(ls.load) || 0), dv = (num(s.val) || 0) - (num(ls.val) || 0);
@@ -523,6 +615,7 @@ function renderStep() {
       <div class="stw"><small>Fait (${unit})</small>${stepper('val', s.val, unit)}</div>
       <button class="chk" data-act="done" aria-label="valider la série">✓</button></div></div>`;
   });
+  if (d.type === 'cycle' && !(e.info && e.info.kind === 't' && e.info.prof === 'heavy')) h += rirRow(e);
   h += `<button class="mini" data-act="addset">+ Ajouter une série</button>
     <label class="f"><span>Notes</span><textarea data-f="note" placeholder="Sensations, technique…">${esc(e.note)}</textarea></label></div>`;
   return h;
@@ -530,8 +623,8 @@ function renderStep() {
 
 /* ================= Accueil ================= */
 function nextProgram() {
-  const wk = weekKey(today()); let best = null;
-  for (const p of db.programs) { if (!p.exercises.length) continue;
+  const wk = weekKey(today()); let best = null; const anyGoal = db.programs.some(p => num(p.perWeek));
+  for (const p of db.programs) { if (!p.exercises.length || (anyGoal && !num(p.perWeek))) continue;
     const c = db.sessions.filter(s => s.type === p.id && weekKey(s.date) === wk).length, r = c / (num(p.perWeek) || 1);
     if (!best || r < best.r) best = {p, r}; }
   return best && best.p;
@@ -548,12 +641,17 @@ function renderHome() {
   h += `<div class="card"><div class="row sp"><b>Cette semaine</b><span class="mut">${total} / ${st.gw} séance${st.gw > 1 ? 's' : ''}</span></div><div class="row wrap" style="margin-top:12px;gap:14px">`;
   for (const p of db.programs) {
     const c = db.sessions.filter(s => s.type === p.id && weekKey(s.date) === wk).length, g = num(p.perWeek), ok = g && c >= g;
+    if (!g && !c) continue;
     h += `<div class="row" style="flex:1;min-width:140px">${ok ? `<svg width="56" height="56" viewBox="0 0 56 56" role="img" aria-label="${esc(p.name)} objectif tenu"><circle cx="28" cy="28" r="23" fill="none" stroke="var(--ok)" stroke-width="7"/><path d="M19 28l6 6 12-12" fill="none" stroke="var(--ok)" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></svg>`
       : ringSVG(g ? c / g : 0, 56, 7, 'var(--ac)', g ? `${c}/${g}` : String(c), `${p.name} ${c} sur ${g || '–'}`)}
       <div><div style="font-weight:600">${esc(p.name)}</div><div style="font-size:12px;color:${ok ? 'var(--ok)' : 'var(--mut)'}">${ok ? 'objectif tenu' : g ? `encore ${g - c}` : `${c} cette semaine`}</div></div></div>`;
   }
   h += '</div></div>';
-  for (const p of db.programs) h += cycleCard(p);
+  { const seen = new Set();
+    for (const p of db.programs) { const k = p.cycle ? 'c' + p.cycle.start + p.cycle.weeks.length : (p.exercises.some(d => d.type === 'force' || d.type === 'cycle') && num(p.perWeek) ? 'none' : null);
+      if (!k || seen.has(k)) continue; seen.add(k);
+      const grp = db.programs.filter(q => q.cycle ? 'c' + q.cycle.start + q.cycle.weeks.length === k : k === 'none' && q.exercises.some(d => d.type === 'force' || d.type === 'cycle') && num(q.perWeek));
+      h += cycleCard(p, grp.map(q => q.name).join(' + ')); } }
   // record à battre : 1er exercice du prochain programme dont la charge prévue dépasse le record
   if (np) {
     let pick = null;
@@ -577,22 +675,23 @@ function renderHome() {
   return h;
 }
 
-function cycleCard(P) {
-  const hasF = P.exercises.some(d => d.type === 'force');
-  if (!P.cycle) return hasF ? `<div class="card li">${icon('trend', 'var(--ac)', 28)}<div class="t"><b>${esc(P.name)} : pas de cycle en cours</b><div class="mut">Lance un cycle de 6 à 8 semaines calculé sur ton 1RM.</div></div><button class="mini s" data-act="gocycle" data-v="${P.id}">Lancer</button></div>` : '';
+function cycleCard(P, label) {
+  label = label || P.name;
+  const hasF = P.exercises.some(d => d.type === 'force' || d.type === 'cycle');
+  if (!P.cycle) return hasF ? `<div class="card li">${icon('trend', 'var(--ac)', 28)}<div class="t"><b>${esc(label)} : pas de cycle en cours</b><div class="mut">Lance un cycle de 6 à 8 semaines calculé sur ton 1RM.</div></div><button class="mini s" data-act="gocycle" data-v="${P.id}">Lancer</button></div>` : '';
   const c = P.cycle, n = c.weeks.length, ci = cycleAt(P, today()), testD = addDays(c.start, (n - 1) * 7);
   const bars = `<div class="wk">${c.weeks.map((w, i) => `<i class="${ci && !ci.out && i === ci.w - 1 ? 'on' : ''}" style="background:${KCOL[w.kind]};opacity:${ci && !ci.out && i < ci.w - 1 ? .45 : 1}" title="S${i+1} ${KIND[w.kind]}"></i>`).join('')}</div>`;
   let head, sub;
-  if (ci.out && ci.w < 1) { head = `Cycle ${esc(P.name)} : départ le ${fdateS(c.start)}`; sub = `${n} semaines · test 1RM la semaine du ${fdateS(testD)}`; }
-  else if (ci.out) return `<div class="card li">${icon('trophy', 'var(--gold)', 28)}<div class="t"><b>Cycle ${esc(P.name)} terminé</b><div class="mut">Enregistre tes nouveaux 1RM, puis lance le cycle suivant.</div></div><button class="mini s" data-act="gocycle" data-v="${P.id}">Nouveau</button></div>`;
-  else { head = `Cycle ${esc(P.name)} · semaine ${ci.w} sur ${n}`; sub = `${KIND[ci.kind]} · charges de force à ${fmt(ci.pct)} % du 1RM`; }
+  if (ci.out && ci.w < 1) { head = `Cycle ${esc(label)} : départ le ${fdateS(c.start)}`; sub = `${n} semaines · test 1RM la semaine du ${fdateS(testD)}`; }
+  else if (ci.out) return `<div class="card li">${icon('trophy', 'var(--gold)', 28)}<div class="t"><b>Cycle ${esc(label)} terminé</b><div class="mut">Enregistre tes nouveaux 1RM, puis lance le cycle suivant.</div></div><button class="mini s" data-act="gocycle" data-v="${P.id}">Nouveau</button></div>`;
+  else { head = `Cycle ${esc(label)} · semaine ${ci.w} sur ${n}`; sub = P.profile ? `${KIND[ci.kind]}${ci.kind === 't' ? ' : test en séance A' : ` · ${label.includes('+') ? 'séances A et B' : esc(P.name)}`}` : `${KIND[ci.kind]} · charges de force à ${fmt(ci.pct)} % du 1RM`; }
   return `<div class="card"><div class="cap">${ci.kind === 't' ? 'Semaine de test' : 'Cycle de force'}</div><div style="font-weight:700;font-size:17px;margin-top:4px">${head}</div><div class="mut">${sub}</div>${bars}
     <div class="row sp wrap" style="margin-top:10px"><span class="mut" style="font-size:13px">Test 1RM : semaine du ${fdateS(testD)}</span><button class="mini s" data-act="ics" data-v="${P.id}">Ajouter à mon agenda</button></div></div>`;
 }
 function icsFor(P) {
   const c = P.cycle, n = c.weeks.length, d0 = addDays(c.start, (n - 1) * 7), d1 = addDays(d0, 7), f = x => x.replace(/-/g, '');
   const now = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+/, '');
-  const ex = P.exercises.filter(d => hasRef(d)).map(d => d.name).join(', ');
+  const ex = P.exercises.filter(d => hasRef(d) || d.type === 'cycle').map(d => d.name).join(', ');
   const txt = ['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//Muscu//FR','CALSCALE:GREGORIAN','BEGIN:VEVENT',`UID:muscu-${P.id}-${f(d0)}@muscu`,`DTSTAMP:${now}`,
     `DTSTART;VALUE=DATE:${f(d0)}`,`DTEND;VALUE=DATE:${f(d1)}`,`SUMMARY:Test 1RM – ${P.name}`,
     `DESCRIPTION:Fin du cycle de ${n} semaines. À tester : ${ex}. Enregistre les nouveaux 1RM dans l'appli Muscu.`.replace(/,/g, '\\,'),
@@ -753,8 +852,9 @@ function renderProg() {
 
 /* ================= Réglages ================= */
 let rview = null, editProg = null, exForm = null;
-const TYPES = {reps:'Répétitions', hold:'Maintien (secondes)', force:'Force (exc. / iso / dyn.)'};
+const TYPES = {cycle:'Cycle de force (A / B)', reps:'Répétitions', hold:'Maintien (secondes)', force:'Ancien protocole (exc. / iso / dyn.)'};
 function exDesc(d) {
+  if (d.type === 'cycle') return 'Séries, reps et charge du cycle' + (d.lest ? ' · lesté' : '');
   if (d.type === 'force') return `${d.nsets} tour${d.nsets > 1 ? 's' : ''} exc./iso/dyn.`;
   const {mn, mx} = rangeOf(d);
   return `${d.nsets} × ${mn != null ? rangeTxt(mn, mx, unitOf(d)) : 'série'}${num(d.pct) ? ' à ' + d.pct + ' %' : ''}${d.variants && d.variants.length ? ' · ' + d.variants.length + ' variantes' : ''}`;
@@ -786,12 +886,13 @@ function renderReglages() {
         <button class="ib" data-act="exedit" data-v="${d.id}" aria-label="Modifier">✎</button></div>`;
     });
     h += `<button class="btn alt" data-act="exnew">+ Ajouter un exercice</button></div>`;
-    h += `<div class="card"><b>Cycle de force</b><p class="mut">Pour les exercices de type Force : charge de référence = ton 1RM × le % de la semaine. Montée de 2,5 % du 1RM par semaine, une semaine d'allègement, puis une semaine de test du 1RM.</p>`;
+    h += `<div class="card"><label class="f" style="margin-top:0"><span>Type de séance</span><select data-pf="profile"><option value="" ${!p.profile ? 'selected' : ''}>Libre</option><option value="heavy" ${p.profile === 'heavy' ? 'selected' : ''}>Force A · lourde</option><option value="tempo" ${p.profile === 'tempo' ? 'selected' : ''}>Force B · 3 en 1</option></select></label>
+      <b>Cycle de force</b><p class="mut">${p.profile ? 'Séries, reps et % du 1RM changent chaque semaine pour les exercices de type « Cycle ». Lancer le cycle ici le lance aussi sur ton autre séance de force, avec la même date.' : 'Pour les exercices de type Force : charge de référence = ton 1RM × le % de la semaine.'}</p>`;
     if (!p.cycle) h += `<div class="row"><label class="f" style="flex:1;margin:0"><span>Durée</span><select id="cyclen">${[6,7,8].map(n => `<option value="${n}" ${n === 7 ? 'selected' : ''}>${n} semaines</option>`).join('')}</select></label>
       <label class="f" style="flex:1.3;margin:0"><span>Début (lundi)</span><input type="date" id="cycstart" value="${nextMonday()}"></label></div><button class="btn" data-act="cycstart">Lancer le cycle</button>`;
     else { const ci = cycleAt(p, today());
       h += `<label class="f"><span>Début du cycle</span><input type="date" data-cy="start" value="${esc(p.cycle.start)}"></label>
-      <table class="cyt">${p.cycle.weeks.map((w, i) => `<tr${ci && !ci.out && ci.w === i + 1 ? ' style="background:var(--in)"' : ''}><td><b>S${i+1}</b> <span class="mut">${fdateS(addDays(p.cycle.start, i * 7))}</span></td><td><span style="color:${KCOL[w.kind]};font-weight:600;font-size:14px">${KIND[w.kind]}</span></td><td style="text-align:right"><input data-cw="${i}" inputmode="decimal" value="${esc(w.pct)}" aria-label="Pourcentage semaine ${i+1}"> %</td></tr>`).join('')}</table>
+      <table class="cyt">${p.cycle.weeks.map((w, i) => `<tr${ci && !ci.out && ci.w === i + 1 ? ' style="background:var(--in)"' : ''}><td><b>S${i+1}</b> <span class="mut">${fdateS(addDays(p.cycle.start, i * 7))}</span></td><td><span style="color:${KCOL[w.kind]};font-weight:600;font-size:14px">${KIND[w.kind]}</span></td><td style="text-align:right;white-space:nowrap">${w.sets != null ? `<input data-cws="${i}" inputmode="numeric" value="${esc(w.sets)}" style="width:44px" aria-label="Séries semaine ${i+1}"> × <input data-cwr="${i}" inputmode="numeric" value="${esc(w.reps)}" style="width:44px" aria-label="Reps semaine ${i+1}"> ` : ''}${w.kind === 't' && p.profile === 'heavy' ? '<span class="mut">test</span>' : `<input data-cw="${i}" inputmode="decimal" value="${esc(w.pct)}" style="width:64px" aria-label="Pourcentage semaine ${i+1}"> %`}</td></tr>`).join('')}</table>
       <button class="btn alt" data-act="ics" data-v="${p.id}">Ajouter le test 1RM à mon agenda</button><button class="btn dan" data-act="cycstop">Arrêter le cycle</button>`; }
     h += '</div>';
     return h + `
@@ -815,7 +916,7 @@ function renderReglages() {
   return h;
 }
 function renderExForm() {
-  const f = exForm, isF = f.type === 'force', u = f.type === 'hold' ? 'secondes' : 'reps', st = num(f.step) || 2.5;
+  const f = exForm, isC = f.type === 'cycle', isF = f.type === 'force' || isC, u = f.type === 'hold' ? 'secondes' : 'reps', st = num(f.step) || 2.5;
   const {mn, mx} = rangeOf(f), ranged = mn != null && mx != null && mx > mn;
   return `<button class="mini" data-act="exback">◀ Retour au programme</button><h2 style="margin-top:12px">${f._new ? 'Ajouter un exercice' : 'Modifier l\'exercice'}</h2><div class="card">
     <label class="f" style="margin-top:0"><span>Exercice</span><input data-ef="name" list="libl" value="${esc(f.name)}" placeholder="Choisis dans ta bibliothèque ou tape un nom" autocomplete="off"></label>
@@ -823,16 +924,17 @@ function renderExForm() {
     <p class="mut" style="margin-top:-4px">Un nom qui n'existe pas encore est ajouté à ta bibliothèque.</p>
     <label class="f"><span>Groupe / section (optionnel)</span><input data-ef="sec" value="${esc(f.sec || '')}" placeholder="ex. Antépulsion, Jambes…"></label>
     <div class="f"><span class="fl">Type</span><div class="seg">${Object.entries(TYPES).map(([k, v]) => `<button data-act="extype" data-v="${k}" class="${f.type === k ? 'on' : ''}">${v}</button>`).join('')}</div></div>
-    ${isF ? '<p class="mut">Chaque tour = 3 × 5 s excentrique à 100 % + 3 × 5 s iso à 80 % + 6 reps dynamiques à 60 % de la charge de référence. Cette référence vient de ton 1RM et de la semaine du cycle (Réglages › programme › Cycle de force).</p>' : ''}
-    <label class="f"><span>${isF ? 'Nombre de tours' : 'Nombre de séries'}</span><input data-ef="nsets" inputmode="numeric" value="${esc(f.nsets)}"></label>
+    ${isC ? `<p class="mut">Les séries, les reps et le % du 1RM viennent du cycle du programme (séance A lourde ou séance B 3 en 1). Pour un exercice lesté, l'appli ajuste le lest selon ta marge en fin d'exercice.</p><label class="ck"><input type="checkbox" data-ef="lest" ${f.lest ? 'checked' : ''}> Exercice lesté (la charge est le lest : tractions, dips…)</label>` : ''}
+    ${f.type === 'force' ? '<p class="mut">Chaque tour = 3 × 5 s excentrique à 100 % + 3 × 5 s iso à 80 % + 6 reps dynamiques à 60 % de la charge de référence. Cette référence vient de ton 1RM et de la semaine du cycle (Réglages › programme › Cycle de force).</p>' : ''}
+    ${isC ? '' : `<label class="f"><span>${isF ? 'Nombre de tours' : 'Nombre de séries'}</span><input data-ef="nsets" inputmode="numeric" value="${esc(f.nsets ?? 2)}"></label>`}
     ${isF ? '' : `<div class="fl" style="margin-top:10px">Objectif par série (${u})</div><div class="row">
       <input data-ef="repMin" inputmode="decimal" value="${esc(f.repMin ?? '')}" placeholder="min" style="flex:1;min-width:0" aria-label="minimum"><span class="mut">à</span>
       <input data-ef="repMax" inputmode="decimal" value="${esc(f.repMax ?? '')}" placeholder="max" style="flex:1;min-width:0" aria-label="maximum"></div>
       <p class="mut" id="rangehelp">${rangeHelp(f)}</p>
       <label class="f"><span>% de la charge de référence (optionnel)</span><input data-ef="pct" inputmode="decimal" value="${esc(f.pct ?? '')}" placeholder="ex. 80 → la charge se calcule depuis ton 100 %"></label>`}
-    <div class="row"><label class="f" style="flex:1"><span>Charge de départ (kg)</span><input data-ef="load" inputmode="decimal" value="${esc(f.load ?? '')}" placeholder="vide = PDC"></label>
+    <div class="row"><label class="f" style="flex:1"><span>${isC && f.lest ? 'Lest de départ (kg)' : 'Charge de départ (kg)'}</span><input data-ef="load" inputmode="decimal" value="${esc(f.load ?? '')}" placeholder="vide = PDC"></label>
     <label class="f" style="flex:1"><span>Augmentation</span><select data-ef="step">${[0.5,1,1.25,2,2.5,5].map(v => `<option value="${v}" ${st === v ? 'selected' : ''}>+${fmt(v)} kg</option>`).join('')}</select></label></div>
-    <p class="mut" style="margin-top:-4px">${isF ? 'Pour la Force, ce pas sert à arrondir les charges calculées depuis le 1RM.' : stepHelp()}</p>
+    <p class="mut" style="margin-top:-4px">${isC ? (f.lest ? 'Pas d\'ajustement du lest quand tu as assez de marge (+1,25 kg conseillé).' : 'Sert à arrondir les charges calculées depuis le 1RM.') : isF ? 'Pour la Force, ce pas sert à arrondir les charges calculées depuis le 1RM.' : stepHelp()}</p>
     <label class="f"><span>Repos après chaque série (s, vide = celui du programme)</span><input data-ef="rest" inputmode="numeric" value="${esc(f.rest ?? '')}"></label>
     <label class="f"><span>Variantes (séparées par des virgules, optionnel)</span><input data-ef="variants" value="${esc((f.variants || []).join(', '))}" placeholder="ex. Anneaux, Barre"></label>
     <label class="f"><span>Consigne (optionnel)</span><input data-ef="hint" value="${esc(f.hint || '')}" placeholder="ex. Charge = lest"></label></div>
@@ -914,9 +1016,12 @@ function applyRef(card, e) {
 document.addEventListener('input', ev => {
   const t = ev.target;
   if (t.dataset.sf) { db.settings[t.dataset.sf] = t.dataset.sf === 'monthGoal' ? (num(t.value) ?? '') : t.value.trim(); save(); return; }
+  if (t.dataset.cws !== undefined || t.dataset.cwr !== undefined) { const p = findProg(editProg); if (p && p.cycle) { const k = t.dataset.cws !== undefined ? 'sets' : 'reps', i = +(t.dataset.cws ?? t.dataset.cwr); p.cycle.weeks[i][k] = parseInt(t.value) || ''; save(); } return; }
   if (t.dataset.cw !== undefined) { const p = findProg(editProg); if (p && p.cycle) { p.cycle.weeks[+t.dataset.cw].pct = num(t.value) ?? ''; save(); } return; }
   if (t.dataset.cy) { const p = findProg(editProg); if (p && p.cycle && t.value) { p.cycle.start = t.value; save(); } return; }
+  if (t.dataset.pf === 'profile') return;
   if (t.dataset.pf) { const p = findProg(editProg); if (p) { p[t.dataset.pf] = ['perWeek', 'rest'].includes(t.dataset.pf) ? (num(t.value) ?? '') : t.value; save(); } return; }
+  if (t.dataset.ef === 'lest') { exForm.lest = t.checked; keep(render); return; }
   if (t.dataset.ef) { exForm[t.dataset.ef] = t.dataset.ef === 'variants' ? t.value.split(',').map(x => x.trim()).filter(Boolean) : t.value;
     const rh = $('#rangehelp'); if (rh && ['repMin', 'repMax', 'step'].includes(t.dataset.ef)) rh.innerHTML = rangeHelp(exForm); return; }
   if (!draft) return;
@@ -933,6 +1038,7 @@ document.addEventListener('input', ev => {
 document.addEventListener('change', ev => {
   const t = ev.target;
   if (t.dataset.act === 'pick') { progEx = t.value; progMetric = null; render(); }
+  if (t.dataset.pf === 'profile') { const p = findProg(editProg); p.profile = t.value || undefined; if (!p.profile) delete p.profile; save(); keep(render); }
   if (t.dataset.ef === 'step') { exForm.step = t.value; const rh = $('#rangehelp'); if (rh) rh.innerHTML = rangeHelp(exForm); }
   if (t.id === 'file' && t.files[0]) {
     t.files[0].text().then(txt => {
@@ -995,12 +1101,17 @@ document.addEventListener('click', ev => {
         vol:volOf(s), prevVol:prevS ? volOf(prevS) : 0, done:countDone(s.exercises), total:countAll(s.exercises), dur:s.duration,
         streak:after.streak, weekMet:(after.wc[wk] || 0) >= after.gw && (before.wc[wk] || 0) < before.gw};
       draft = null; saveDraft(); wake(false); stopTimer(); tab = 'seance'; render(); scrollTo(0, 0); break; }
+    case 'rir': e.rir = String(e.rir) === v ? '' : v; saveDraft(); keep(render); break;
     case 'ormopen': (draft.ormOpen = draft.ormOpen || {})[d.id] = true; saveDraft(); keep(render); break;
     case 'ormsave': {
       const v2 = num((draft.ormIn || {})[d.id] ?? b.parentNode.querySelector('input').value); if (!v2) return alert('Indique ton 1RM en kg.');
       saveOrm(d.id, draft.date, v2); if (draft.ormIn) delete draft.ormIn[d.id]; if (draft.ormOpen) delete draft.ormOpen[d.id];
       const ci = e.info && e.info.ci, test = ci && !ci.out && ci.kind === 't';
       e.info = {...(e.info || {}), orm:{date:draft.date, v:v2}};
+      if (d.type === 'cycle') { const pc = e.info.pct, tst = e.info.kind === 't' && e.info.prof === 'heavy';
+        if (!d.lest && pc && !tst) e.sets.forEach(s => { if (!s.done && !s.extra) s.load = rnd(v2 * pc / 100, d); });
+        if (!d.lest && pc && !tst) e.sets.forEach(s => { if (!s.extra) s.obj = `${s.tmax} reps à ${fmt(pc)} %`; });
+        saveDraft(); keep(render); break; }
       if (!test && d.type === 'force' && ci && !ci.out) { e.ref = rnd(v2 * ci.pct / 100, d); e.info.src = 'cycle'; }
       else if (!test && d.type !== 'force') { e.ref = v2; e.info.src = 'orm'; }
       if (!test && num(e.ref)) e.sets.forEach(s => { if (s.pct) s.load = rnd(num(e.ref) * s.pct / 100, d); });
@@ -1012,8 +1123,11 @@ document.addEventListener('click', ev => {
     case 'gocycle': tab = 'reglages'; rview = 'prog'; editProg = v; render(); scrollTo(0, 0); break;
     case 'ics': icsFor(findProg(v)); break;
     case 'cycstart': { const p = findProg(editProg), n = +$('#cyclen').value, st0 = $('#cycstart').value || nextMonday();
-      p.cycle = {start:st0, weeks:CYCLE_TPL[n].map(([pct, kind]) => ({pct, kind}))}; save(); keep(render); break; }
-    case 'cycstop': if (confirm('Arrêter ce cycle ? Tes 1RM et tes séances sont conservés.')) { delete findProg(editProg).cycle; save(); keep(render); } break;
+      const T = p.profile ? db.programs.filter(q => q.profile && (q === p || !q.cycle || cycleAt(q, today())?.out)) : [p];
+      T.forEach(q => { q.cycle = {start:st0, weeks:tplFor(q.profile, n)}; });
+      save(); keep(render); if (T.length > 1) alert(`Cycle lancé aussi sur : ${T.filter(q => q !== p).map(q => q.name).join(', ')}.`); break; }
+    case 'cycstop': if (confirm('Arrêter ce cycle ? Tes 1RM et tes séances sont conservés.')) { const p = findProg(editProg), key = p.cycle && p.cycle.start;
+      db.programs.forEach(q => { if (q === p || (p.profile && q.profile && q.cycle && q.cycle.start === key)) delete q.cycle; }); save(); keep(render); } break;
     case 'closebilan': bilan = null; render(); scrollTo(0, 0); break;
     case 'cancel':
       if (!confirm(draft.editing ? 'Annuler les modifications ?' : 'Abandonner cette séance ? Ce qui a été saisi sera perdu.')) return;
@@ -1050,7 +1164,7 @@ document.addEventListener('click', ev => {
     case 'progdel': if (confirm('Supprimer ce programme ? Les séances déjà enregistrées sont conservées.')) { db.programs = db.programs.filter(p => p.id !== editProg); save(); rview = null; render(); } break;
     case 'exup': case 'exdown': { const L = findProg(editProg).exercises, i = +v, j = a === 'exup' ? i - 1 : i + 1; [L[i], L[j]] = [L[j], L[i]]; save(); keep(render); break; }
     case 'exedit': { const x = findProg(editProg).exercises.find(y => y.id === v); exForm = JSON.parse(JSON.stringify(x)); exForm._orig = x.id; rview = 'ex'; render(); scrollTo(0, 0); break; }
-    case 'exnew': exForm = {_new:true, name:'', sec:'', type:'reps', nsets:3, repMin:8, repMax:12, step:2.5}; rview = 'ex'; render(); scrollTo(0, 0); break;
+    case 'exnew': exForm = {_new:true, name:'', sec:'', type: findProg(editProg).profile ? 'cycle' : 'reps', nsets:3, repMin:8, repMax:12, step:2.5}; rview = 'ex'; render(); scrollTo(0, 0); break;
     case 'extype': exForm.type = v; keep(render); break;
     case 'exback': rview = 'prog'; render(); scrollTo(0, 0); break;
     case 'exsave': {
@@ -1062,11 +1176,12 @@ document.addEventListener('click', ev => {
       else { id = uid(); db.library.push({id, name}); }
       if (id !== exForm._orig && P.exercises.some(y => y.id === id)) return alert('Cet exercice est déjà dans ce programme.');
       const x = {...exForm, id, name: lib ? lib.name : name}; delete x._new; delete x._orig;
-      x.nsets = Math.max(1, parseInt(x.nsets) || 1); x.step = num(x.step) || 2.5;
+      x.nsets = Math.max(1, parseInt(x.nsets) || 2); x.step = num(x.step) || 2.5;
       ['repMin', 'repMax', 'pct', 'load', 'rest'].forEach(k => { x[k] = num(x[k]) ?? ''; });
       if (x.repMin === '' && x.repMax !== '') x.repMin = x.repMax;
       if (x.repMax !== '' && x.repMax < x.repMin) x.repMax = x.repMin;
-      if (x.type === 'force') { delete x.repMin; delete x.repMax; delete x.pct; }
+      if (x.type === 'force' || x.type === 'cycle') { delete x.repMin; delete x.repMax; delete x.pct; }
+      if (x.type === 'cycle') delete x.nsets; else delete x.lest;
       if (!x.variants || !x.variants.length) delete x.variants;
       const i = P.exercises.findIndex(y => y.id === exForm._orig); if (i >= 0) P.exercises[i] = x; else P.exercises.push(x);
       save(); rview = 'prog'; render(); scrollTo(0, 0); break; }
@@ -1082,7 +1197,7 @@ document.addEventListener('click', ev => {
         x.sets.forEach(st => L.push([s.date, progName(s), exName(id, x), x.variant, x.ref, st.label, st.load, st.val, st.unit, st.done ? 'oui' : 'non', x.note].map(q).join(';'))); }
       download(`muscu-${today()}.csv`, '﻿' + L.join('\n'), 'text/csv'); break; }
     case 'reset':
-      if (confirm('Effacer TOUTES les séances, programmes et exercices de cet appareil ?') && confirm('Vraiment ? Fais une sauvegarde avant si besoin.')) { db = {sessions:[], programs:seedPrograms(), library:[], settings:{}, orm:{}}; syncLibrary(); save(); render(); }
+      if (confirm('Effacer TOUTES les séances, programmes et exercices de cet appareil ?') && confirm('Vraiment ? Fais une sauvegarde avant si besoin.')) { db = {sessions:[], programs:seedPrograms(), library:[], settings:{abv:1}, orm:{}}; syncLibrary(); save(); render(); }
       break;
   }
 });
