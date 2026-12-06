@@ -245,10 +245,30 @@ function seedPrograms(withOld) {
   ].filter(p => p.id !== 'force' || withOld);
 }
 
+/* ================= Bibliothèque d'exercices de base ================= */
+// [groupe, [nom, type?]] ; type 'hold' = maintien en secondes, sinon répétitions
+const BASE_LIB = [
+  ['Pectoraux', ['Développé couché','Développé couché haltères','Développé incliné','Développé incliné haltères','Développé décliné','Écarté haltères','Écarté à la poulie (vis-à-vis)','Pec deck','Pompes','Dips (pectoraux)']],
+  ['Dos', ['Tractions pronation','Tractions supination','Tirage vertical (poulie haute)','Tirage horizontal (poulie basse)','Rowing barre','Rowing haltère un bras','Rowing T-bar','Soulevé de terre','Pull-over','Face pull','Shrugs']],
+  ['Épaules', ['Développé militaire','Développé haltères assis','Développé Arnold','Élévations latérales','Élévations frontales','Oiseau (élévations postérieures)','Rowing menton']],
+  ['Biceps', ['Curl barre','Curl haltères','Curl marteau','Curl pupitre','Curl à la poulie']],
+  ['Triceps', ['Dips (triceps)','Barre au front','Extension triceps à la poulie','Extension nuque haltère','Développé couché prise serrée','Kickback']],
+  ['Jambes', ['Squat','Front squat','Presse à cuisses','Hack squat','Goblet squat','Fentes','Fentes bulgares','Leg extension']],
+  ['Ischios et fessiers', ['Soulevé de terre roumain','Leg curl','Hip thrust','Pont fessier','Good morning','Abduction machine']],
+  ['Mollets', ['Mollets debout','Mollets assis']],
+  ['Abdos et gainage', [['Gainage (planche)','hold'],['Gainage latéral','hold'],['Hollow body','hold'],'Crunch','Relevés de jambes','Roue abdominale']],
+  ['Poids du corps et gym', ['Muscle-up','Pompes en équilibre (HSPU)',['Équilibre (ATR)','hold'],['L-sit','hold'],['Front lever','hold'],['Back lever','hold'],['Planche','hold'],'Dips aux anneaux']]
+];
+const slug = s => s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
+function baseLibrary() { const out = []; for (const [g, L] of BASE_LIB) for (const it of L) { const [name, type] = Array.isArray(it) ? it : [it]; out.push({id:'b_' + slug(name), name, group:g, ...(type ? {type} : {})}); } return out; }
+function mergeBaseLibrary() { for (const b of baseLibrary()) { const ex = db.library.find(l => l.name.toLowerCase() === b.name.toLowerCase()); if (ex) { if (!ex.group) ex.group = b.group; if (!ex.type && b.type) ex.type = b.type; } else if (!db.library.find(l => l.id === b.id)) db.library.push(b); } }
+
 /* ================= Stockage ================= */
 const KEY = 'muscu.v1', DKEY = 'muscu.draft.v1';
 let db; try { db = JSON.parse(localStorage.getItem(KEY)); } catch (e) {}
-if (!db || typeof db !== 'object') db = {};
+const fresh = !db || typeof db !== 'object';
+// première ouverture : appli vierge (aucun programme), seulement la bibliothèque de base
+if (fresh) db = {sessions:[], programs:[], library:[], settings:{abv:3}, orm:{}};
 if (!Array.isArray(db.sessions)) db.sessions = [];
 if (!Array.isArray(db.programs)) db.programs = seedPrograms();
 if (!Array.isArray(db.library)) db.library = [];
@@ -257,6 +277,11 @@ if (!db.orm || typeof db.orm !== 'object') db.orm = {};
 // migration : ancien « target » → fourchette repMin / repMax
 for (const p of db.programs) for (const d of p.exercises) if (d.type !== 'force' && d.repMin === undefined) { d.repMin = d.target ?? ''; d.repMax = d.target ?? ''; delete d.target; }
 // migration : l'ancien protocole devient une copie, Force A et Force B sont ajoutés
+// installation qui avait reçu le programme d'exemple sans jamais rien enregistrer : on repart à zéro
+if ((db.settings.abv || 0) < 3 && !db.sessions.length && !Object.keys(db.orm).some(k => (db.orm[k] || []).length) && !db.settings.name
+    && db.programs.every(p => ['force', 'forceA', 'forceB', 'ppo'].includes(p.id))) {
+  db.programs = []; db.library = []; db.settings.abv = 3;
+}
 if (!db.settings.abv) {
   db.settings.abv = 1;
   const old = db.programs.find(p => p.id === 'force');
@@ -268,8 +293,10 @@ if (db.settings.abv < 2) {
   db.settings.abv = 2;
   for (const p of db.programs) if (p.profile) { const i = p.exercises.findIndex(d => d.id === 'dmil'); if (i >= 0) p.exercises[i] = {id:'zanetti', name:'Zanetti press', type:'cycle', step:1}; }
 }
+if (db.settings.abv < 3) db.settings.abv = 3;
 function syncLibrary() { for (const p of db.programs) for (const d of p.exercises) if (!db.library.find(l => l.id === d.id)) db.library.push({id:d.id, name:d.name}); }
 syncLibrary();
+mergeBaseLibrary();
 let draft = null; try { draft = JSON.parse(localStorage.getItem(DKEY)); } catch (e) {}
 if (draft && !draft.list) draft = null;
 function save() { try { localStorage.setItem(KEY, JSON.stringify(db)); } catch (e) { alert('Enregistrement impossible : ' + e.message); } }
@@ -639,7 +666,12 @@ function nextProgram() {
 }
 function renderHome() {
   if (bilan) return renderBilan();
-  if (!db.programs.length) return '<h1>Nouvelle séance</h1><p class="mut">Aucun programme. Crée-en un dans Réglages.</p>';
+  if (!db.programs.length) return `<div class="mut">${db.settings.name ? 'Salut ' + esc(db.settings.name) : 'Bienvenue'}</div><h1 style="margin:2px 0 16px">Prêt à commencer ?</h1>
+    <div class="card"><b style="font-size:17px">Crée ton premier programme</b><p class="mut">Un programme = une séance type (ex. « Haut du corps », « Jambes »). Tu choisis tes exercices dans la bibliothèque (${db.library.length} exercices) ou tu ajoutes les tiens.</p>
+    <label class="f"><span>Ton prénom (optionnel)</span><input data-sf="name" value="${esc(db.settings.name || '')}" placeholder="ex. Léa"></label>
+    <button class="btn" data-act="prognew">+ Créer un programme</button>
+    <button class="btn alt" data-act="import">Importer un programme reçu (.json)</button><input type="file" id="file" accept=".json,application/json" hidden></div>
+    <div class="card li">${icon('trophy', 'var(--gold)', 28)}<div class="t"><b>Ce que l'appli fait pour toi</b><div class="mut">Charges pré-remplies, chrono de repos, records, progression, trophées et cycles de force calculés sur ton 1RM.</div></div></div>`;
   const st = stats(), wk = weekKey(today()), np = nextProgram();
   const total = db.sessions.filter(s => weekKey(s.date) === wk).length;
   let h = `<div class="mut">${db.settings.name ? 'Salut ' + esc(db.settings.name) : 'Salut'}</div><h1 style="margin:2px 0 16px">Prêt pour la séance ?</h1>`;
@@ -871,13 +903,17 @@ const usage = id => db.programs.filter(p => p.exercises.some(d => d.id === id));
 function renderReglages() {
   if (rview === 'ex') return renderExForm();
   if (rview === 'lib') {
-    const L = [...db.library].sort((a, b) => a.name.localeCompare(b.name, 'fr'));
+    const groups = [...BASE_LIB.map(g => g[0]), 'Mes exercices'];
+    const byG = {}; for (const l of db.library) (byG[l.group && groups.includes(l.group) ? l.group : 'Mes exercices'] ||= []).push(l);
+    const row = l => { const u = usage(l.id);
+      return `<div class="exl" data-n="${esc(l.name.toLowerCase())}"><div class="t"><b>${esc(l.name)}</b><small>${l.type === 'hold' ? 'maintien · ' : ''}${u.length ? u.map(p => esc(p.name)).join(', ') : 'dans aucun programme'}</small></div>
+        <button class="ib" data-act="libren" data-v="${l.id}" aria-label="Renommer">✎</button><button class="ib" data-act="libdel" data-v="${l.id}" aria-label="Supprimer">✕</button></div>`; };
     return `<button class="mini" data-act="rback">◀ Réglages</button><h2 style="margin-top:12px">Bibliothèque d'exercices</h2>
-      <p class="mut">Tous tes exercices, réutilisables dans n'importe quel programme. Un même exercice garde son historique et ses records partout où il est utilisé.</p>
-      <div class="card"><label class="f" style="margin-top:0"><span>Nouvel exercice</span></label><div class="row"><input id="libnew" placeholder="ex. Squat barre" style="flex:1" aria-label="Nom du nouvel exercice"><button class="mini s" data-act="libadd">Ajouter</button></div></div>
-      <div class="card" style="padding:4px 16px">${L.map(l => { const u = usage(l.id);
-        return `<div class="exl"><div class="t"><b>${esc(l.name)}</b><small>${u.length ? u.map(p => esc(p.name)).join(', ') : 'dans aucun programme'}</small></div>
-          <button class="ib" data-act="libren" data-v="${l.id}" aria-label="Renommer">✎</button><button class="ib" data-act="libdel" data-v="${l.id}" aria-label="Supprimer">✕</button></div>`; }).join('') || '<p class="mut">Aucun exercice.</p>'}</div>`;
+      <p class="mut">${db.library.length} exercices, réutilisables dans tous tes programmes. Un même exercice garde son historique et ses records partout où il est utilisé.</p>
+      <div class="card"><div class="fl">Ajouter un exercice</div><div class="row"><input id="libnew" placeholder="ex. Squat pause" aria-label="Nom du nouvel exercice"></div>
+        <div class="row" style="margin-top:8px"><select id="libgrp" style="flex:1" aria-label="Groupe">${groups.map(g => `<option ${g === 'Mes exercices' ? 'selected' : ''}>${esc(g)}</option>`).join('')}</select><button class="mini s" data-act="libadd" style="flex:none">Ajouter</button></div></div>
+      <input id="libq" placeholder="Rechercher un exercice…" style="width:100%;margin-bottom:12px" aria-label="Rechercher">
+      ${groups.filter(g => byG[g]).map(g => `<div class="libg"><div class="cap" style="margin:14px 4px 6px">${esc(g)}</div><div class="card" style="padding:4px 16px">${byG[g].sort((a, b) => a.name.localeCompare(b.name, 'fr')).map(row).join('')}</div></div>`).join('')}`;
   }
   if (rview === 'prog') {
     const p = findProg(editProg); if (!p) { rview = null; return renderReglages(); }
@@ -931,7 +967,7 @@ function renderExForm() {
   const {mn, mx} = rangeOf(f), ranged = mn != null && mx != null && mx > mn;
   return `<button class="mini" data-act="exback">◀ Retour au programme</button><h2 style="margin-top:12px">${f._new ? 'Ajouter un exercice' : 'Modifier l\'exercice'}</h2><div class="card">
     <label class="f" style="margin-top:0"><span>Exercice</span><input data-ef="name" list="libl" value="${esc(f.name)}" placeholder="Choisis dans ta bibliothèque ou tape un nom" autocomplete="off"></label>
-    <datalist id="libl">${db.library.map(l => `<option value="${esc(l.name)}"></option>`).join('')}</datalist>
+    <datalist id="libl">${[...db.library].sort((a, b) => a.name.localeCompare(b.name, 'fr')).map(l => `<option value="${esc(l.name)}">${esc(l.group || 'Mes exercices')}</option>`).join('')}</datalist>
     <p class="mut" style="margin-top:-4px">Un nom qui n'existe pas encore est ajouté à ta bibliothèque.</p>
     <label class="f"><span>Groupe / section (optionnel)</span><input data-ef="sec" value="${esc(f.sec || '')}" placeholder="ex. Antépulsion, Jambes…"></label>
     <div class="f"><span class="fl">Type</span><div class="seg">${Object.entries(TYPES).map(([k, v]) => `<button data-act="extype" data-v="${k}" class="${f.type === k ? 'on' : ''}">${v}</button>`).join('')}</div></div>
@@ -1034,6 +1070,8 @@ function applyRef(card, e) {
 }
 document.addEventListener('input', ev => {
   const t = ev.target;
+  if (t.id === 'libq') { const q = t.value.trim().toLowerCase();
+    document.querySelectorAll('.libg').forEach(g => { let any = false; g.querySelectorAll('.exl').forEach(r => { const ok = !q || r.dataset.n.includes(q); r.style.display = ok ? '' : 'none'; any = any || ok; }); g.style.display = any ? '' : 'none'; }); return; }
   if (t.dataset.sf) { db.settings[t.dataset.sf] = t.dataset.sf === 'monthGoal' ? (num(t.value) ?? '') : t.value.trim(); save(); return; }
   if (t.dataset.cws !== undefined || t.dataset.cwr !== undefined) { const p = findProg(editProg); if (p && p.cycle) { const k = t.dataset.cws !== undefined ? 'sets' : 'reps', i = +(t.dataset.cws ?? t.dataset.cwr); p.cycle.weeks[i][k] = parseInt(t.value) || ''; save(); } return; }
   if (t.dataset.cw !== undefined) { const p = findProg(editProg); if (p && p.cycle) { p.cycle.weeks[+t.dataset.cw].pct = num(t.value) ?? ''; save(); } return; }
@@ -1058,6 +1096,8 @@ document.addEventListener('change', ev => {
   const t = ev.target;
   if (t.dataset.act === 'pick') { progEx = t.value; progMetric = null; render(); }
   if (t.dataset.pf === 'profile') { const p = findProg(editProg); p.profile = t.value || undefined; if (!p.profile) delete p.profile; save(); keep(render); }
+  if (t.dataset.ef === 'name' && exForm && exForm._new) { const lib = db.library.find(l => l.name.toLowerCase() === t.value.trim().toLowerCase());
+    if (lib && lib.type && exForm.type !== 'cycle' && exForm.type !== lib.type) { exForm.type = lib.type; if (lib.type === 'hold') { exForm.repMin = 20; exForm.repMax = 30; } keep(render); } }
   if (t.dataset.ef === 'step') { exForm.step = t.value; const rh = $('#rangehelp'); if (rh) rh.innerHTML = rangeHelp(exForm); }
   if (t.id === 'file' && t.files[0]) {
     t.files[0].text().then(txt => {
@@ -1175,7 +1215,7 @@ document.addEventListener('click', ev => {
     case 'libadd': {
       const n = ($('#libnew').value || '').trim(); if (!n) return;
       if (db.library.find(l => l.name.toLowerCase() === n.toLowerCase())) return alert('Cet exercice est déjà dans ta bibliothèque.');
-      db.library.push({id:uid(), name:n}); save(); keep(render); break; }
+      const g = $('#libgrp') ? $('#libgrp').value : ''; db.library.push({id:uid(), name:n, ...(g && g !== 'Mes exercices' ? {group:g} : {})}); save(); keep(render); break; }
     case 'libren': {
       const l = db.library.find(x => x.id === v), n = (prompt('Nouveau nom (il change partout, l\'historique est conservé) :', l.name) || '').trim();
       if (!n || n === l.name) return;
@@ -1185,7 +1225,7 @@ document.addEventListener('click', ev => {
       const u = usage(v); if (u.length) return alert(`Cet exercice est utilisé dans : ${u.map(p => p.name).join(', ')}. Retire-le d'abord de ces programmes.`);
       if (confirm('Supprimer cet exercice de la bibliothèque ? Son historique reste dans tes séances.')) { db.library = db.library.filter(x => x.id !== v); save(); keep(render); } break; }
     case 'progedit': rview = 'prog'; editProg = v; render(); scrollTo(0, 0); break;
-    case 'prognew': { const p = {id:uid(), name:'Nouveau programme', perWeek:'', rest:120, warmup:'Échauffement', stretch:'Étirements', exercises:[]}; db.programs.push(p); save(); rview = 'prog'; editProg = p.id; render(); scrollTo(0, 0); break; }
+    case 'prognew': { tab = 'reglages'; const p = {id:uid(), name:'Nouveau programme', perWeek:'', rest:120, warmup:'Échauffement', stretch:'Étirements', exercises:[]}; db.programs.push(p); save(); rview = 'prog'; editProg = p.id; render(); scrollTo(0, 0); break; }
     case 'progdup': { const p = JSON.parse(JSON.stringify(findProg(editProg))); p.id = uid(); p.name += ' (copie)'; db.programs.push(p); save(); editProg = p.id; render(); scrollTo(0, 0); break; }
     case 'progdel': if (confirm('Supprimer ce programme ? Les séances déjà enregistrées sont conservées.')) { db.programs = db.programs.filter(p => p.id !== editProg); save(); rview = null; render(); } break;
     case 'exup': case 'exdown': { const L = findProg(editProg).exercises, i = +v, j = a === 'exup' ? i - 1 : i + 1; [L[i], L[j]] = [L[j], L[i]]; save(); keep(render); break; }
@@ -1223,7 +1263,7 @@ document.addEventListener('click', ev => {
         x.sets.forEach(st => L.push([s.date, progName(s), exName(id, x), x.variant, x.ref, st.label, st.load, st.val, st.unit, st.done ? 'oui' : 'non', x.note].map(q).join(';'))); }
       download(`muscu-${today()}.csv`, '﻿' + L.join('\n'), 'text/csv'); break; }
     case 'reset':
-      if (confirm('Effacer TOUTES les séances, programmes et exercices de cet appareil ?') && confirm('Vraiment ? Fais une sauvegarde avant si besoin.')) { db = {sessions:[], programs:seedPrograms(), library:[], settings:{abv:2}, orm:{}}; syncLibrary(); save(); render(); }
+      if (confirm('Effacer TOUTES les séances, programmes, 1RM et exercices ajoutés de cet appareil ? L\'appli repartira vierge, avec la bibliothèque de base.') && confirm('Vraiment ? Fais une sauvegarde avant si besoin.')) { db = {sessions:[], programs:[], library:[], settings:{abv:3}, orm:{}}; mergeBaseLibrary(); draft = null; saveDraft(); save(); render(); }
       break;
   }
 });
