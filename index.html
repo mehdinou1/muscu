@@ -15,6 +15,22 @@
 :root{--bg:#0f1216;--card:#191d23;--tx:#f1f3f6;--mut:#a3acba;--ln:#2a3039;--ac:#f2662c;--acs:#3a2219;--act:#f3c4ae;--ok:#38c172;--okbg:#14301f;--okt:#9fd8b4;--in:#12161b;--gold:#ffb020;--goldbg:#3a2a10;--blue:#6aa9ff;--fl:#ff8a3d;--hd:'Space Grotesk',Inter,system-ui,sans-serif}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html{-webkit-text-size-adjust:100%;color-scheme:dark}
+html,body{overflow-x:hidden;max-width:100%}
+input,select,button{min-width:0}
+.row>input{flex:1}
+.wk{display:flex;gap:4px;margin-top:10px}
+.wk i{flex:1;height:10px;border-radius:5px;background:var(--ln)}
+.wk i.on{outline:2px solid var(--tx);outline-offset:2px}
+.ormrow{display:flex;gap:8px;align-items:flex-end;margin-top:8px}
+.ormrow .stp{flex:1}
+.cyt{width:100%;border-collapse:collapse}
+.cyt td{padding:6px 4px;border-bottom:1px solid var(--ln)}
+.cyt input{width:80px;padding:8px;text-align:center}
+main.sl{animation:sl .22s ease-out}
+main.sr{animation:sr .22s ease-out}
+@keyframes sl{from{transform:translateX(28px);opacity:.4}to{transform:none;opacity:1}}
+@keyframes sr{from{transform:translateX(-28px);opacity:.4}to{transform:none;opacity:1}}
+@media (prefers-reduced-motion:reduce){main.sl,main.sr{animation:none}}
 body{margin:0;font:16px/1.4 Inter,system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--tx);padding-bottom:30px}
 body.ses{padding-bottom:160px}
 button{font:inherit;color:inherit;cursor:pointer}
@@ -228,6 +244,7 @@ if (!Array.isArray(db.sessions)) db.sessions = [];
 if (!Array.isArray(db.programs)) db.programs = seedPrograms();
 if (!Array.isArray(db.library)) db.library = [];
 if (!db.settings) db.settings = {};
+if (!db.orm || typeof db.orm !== 'object') db.orm = {};
 // migration : ancien « target » → fourchette repMin / repMax
 for (const p of db.programs) for (const d of p.exercises) if (d.type !== 'force' && d.repMin === undefined) { d.repMin = d.target ?? ''; d.repMax = d.target ?? ''; delete d.target; }
 function syncLibrary() { for (const p of db.programs) for (const d of p.exercises) if (!db.library.find(l => l.id === d.id)) db.library.push({id:d.id, name:d.name}); }
@@ -287,10 +304,32 @@ function exSummary(e) { const d = e.sets.filter(s => s.done); return (d.length ?
 const countDone = ex => Object.values(ex).reduce((a, e) => a + e.sets.filter(s => s.done).length, 0);
 const countAll = ex => Object.values(ex).reduce((a, e) => a + e.sets.length, 0);
 const volOf = s => Object.values(s.exercises).reduce((a, e) => a + e.sets.filter(x => x.done).reduce((b, x) => b + (num(x.load) || 0) * (num(x.val) || 0), 0), 0);
-const pctTxt = (sets, r) => [...new Set(sets.map(s => s.pct).filter(p => p && p < 100))].map(p => `${p} % = ${fmt(r5(r*p/100))} kg`).join(' · ');
+const pctTxt = (sets, r, d) => [...new Set(sets.map(s => s.pct).filter(p => p && p < 100))].map(p => `${p} % = ${fmt(rnd(r*p/100, d))} kg`).join(' · ');
 const shortName = s => s.length > 22 ? s.slice(0, 20) + '…' : s;
 const weekGoal = () => db.programs.reduce((a, p) => a + (num(p.perWeek) || 0), 0) || 1;
 const monthGoal = () => num(db.settings.monthGoal) || Math.max(4, weekGoal() * 4);
+
+/* ================= Cycles de force et 1RM ================= */
+// Pourcentage du 1RM utilisé comme charge de référence (100 % du protocole) chaque semaine.
+// m = montée (+2,5 % du 1RM par semaine), d = allègement (~ -10 %, un tour sur deux), t = semaine de test du 1RM.
+const CYCLE_TPL = {
+  6: [[85,'m'],[87.5,'m'],[90,'m'],[92.5,'m'],[82.5,'d'],[85,'t']],
+  7: [[82.5,'m'],[85,'m'],[87.5,'m'],[90,'m'],[92.5,'m'],[82.5,'d'],[85,'t']],
+  8: [[80,'m'],[82.5,'m'],[85,'m'],[75,'d'],[87.5,'m'],[90,'m'],[92.5,'m'],[85,'t']]
+};
+const KIND = {m:'Montée', d:'Allègement', t:'Test 1RM'};
+const KCOL = {m:'var(--ac)', d:'var(--blue)', t:'var(--gold)'};
+const addDays = (s, n) => { const d = pdate(s); d.setDate(d.getDate() + n); return iso(d); };
+const nextMonday = () => { const d = new Date(); d.setDate(d.getDate() + ((8 - d.getDay()) % 7 || 7)); return iso(d); };
+function cycleAt(P, date) {
+  const c = P && P.cycle; if (!c || !c.weeks || !c.weeks.length) return null;
+  const n = c.weeks.length, w = Math.floor((pdate(date) - pdate(c.start)) / 864e5 / 7) + 1;
+  if (w < 1 || w > n) return {w, total:n, out:true};
+  return {w, total:n, pct:num(c.weeks[w-1].pct) || 0, kind:c.weeks[w-1].kind};
+}
+function ormOf(id, date) { const L = (db.orm[id] || []).filter(o => !date || o.date <= date).sort((a, b) => a.date.localeCompare(b.date)); return L[L.length - 1] || null; }
+const rnd = (x, d) => { const st = Math.min(num(d && d.step) || 2.5, 2.5); return r2(Math.round(x / st) * st); };
+function saveOrm(id, date, v) { const L = (db.orm[id] = (db.orm[id] || []).filter(o => o.date !== date)); L.push({date, v}); save(); }
 
 /* ================= Progression : records et charge suggérée ================= */
 // Score d'une séance sur un exercice = charge de référence s'il y en a une, sinon la charge max validée,
@@ -312,28 +351,38 @@ function topReached(e) {
   if (!e) return false; const base = e.sets.filter(s => !s.extra);
   return base.length > 0 && base.every(s => s.done && setMax(s) != null && num(s.val) != null && num(s.val) >= setMax(s));
 }
-function plan(d) {
-  const L = lastEx(d.id), le = L && L.e, base = buildSets(d), step = num(d.step) || 2.5;
-  const lbase = le ? le.sets.filter(x => !x.extra) : [];
-  const up = topReached(le);
+function plan(d, P, date) {
+  date = date || today();
+  const L = lastEx(d.id), le = L && L.e, step = num(d.step) || 2.5, ci = cycleAt(P, date), orm = ormOf(d.id, date);
+  const info = {orm};
+  if (ci) info.ci = ci;
+  const dd = d.type === 'force' && ci && !ci.out && ci.kind === 'd' ? {...d, nsets:Math.max(1, Math.ceil((parseInt(d.nsets) || 1) / 2))} : d;
+  const base = buildSets(dd), lbase = le ? le.sets.filter(x => !x.extra) : [];
   let ref = le && num(le.ref) != null ? num(le.ref) : '', bump = null;
-  if (hasRef(d) && ref !== '' && up) { bump = {kind:'ref', prevRef:ref, by:step}; ref = r2(ref + step); }
+  if (d.type === 'force') {
+    // force : la charge vient du 1RM et du cycle ; pas d'augmentation automatique d'une séance à l'autre
+    if (orm && ci && !ci.out) { ref = rnd(orm.v * ci.pct / 100, d); info.src = 'cycle'; }
+    else if (orm && ref === '') { ref = rnd(orm.v * 0.85, d); info.src = 'orm85'; }
+  } else if (hasRef(d)) {
+    if (orm) { ref = orm.v; info.src = 'orm'; }
+    else if (ref !== '' && topReached(le)) { bump = {kind:'ref', prevRef:ref, by:step}; ref = r2(ref + step); }
+  }
   const sets = base.map((s, i) => {
     const ls = lbase[i];
     let load = ls ? ls.load : (d.load ?? '');
     const ranged = s.tmin != null && s.tmax != null && s.tmax !== s.tmin;
     let val = ranged && ls && ls.done && num(ls.val) != null ? ls.val : (s.tmin ?? '');
-    if (hasRef(d) && ref !== '' && s.pct) load = r5(ref * s.pct / 100);
+    if (hasRef(d) && ref !== '' && s.pct) load = rnd(ref * s.pct / 100, d);
     return {...s, load, val, done:false};
   });
-  if (!hasRef(d) && up) {
+  if (!hasRef(d) && topReached(le)) {
     const prevLoads = sets.map(s => s.load); let any = false;
     sets.forEach(s => { if (num(s.load) > 0) { s.load = r2(num(s.load) + step); any = true; } });
     bump = any ? {kind:'load', prevLoads, by:step} : {kind:'pdc'};
   }
   if (bump && bump.kind !== 'pdc') sets.forEach(s => { if (s.tmin != null) s.val = s.tmin; });
   if (le) le.sets.filter(x => x.extra).forEach(x => sets.push({...x, done:false}));
-  return {ref, sets, bump, variant: le && le.variant && (d.variants || []).includes(le.variant) ? le.variant : (d.variants && d.variants[0]) || ''};
+  return {ref, sets, bump, info, variant: le && le.variant && (d.variants || []).includes(le.variant) ? le.variant : (d.variants && d.variants[0]) || ''};
 }
 function liveKg(e) { if (num(e.ref)) return num(e.ref); const m = Math.max(0, ...e.sets.map(s => num(s.load) || 0)); return m || null; }
 
@@ -377,7 +426,7 @@ function stats() {
 function newSession(pid) {
   const P = findProg(pid); if (!P || !P.exercises.length) return alert('Ce programme ne contient aucun exercice. Ajoute-en dans Réglages.');
   const ex = {};
-  for (const d of P.exercises) { const pl = plan(d); ex[d.id] = {name:d.name, variant:pl.variant, ref:pl.ref, note:'', sets:pl.sets, bump:pl.bump}; }
+  for (const d of P.exercises) { const pl = plan(d, P, today()); ex[d.id] = {name:d.name, variant:pl.variant, ref:pl.ref, note:'', sets:pl.sets, bump:pl.bump, info:pl.info}; }
   draft = {id:uid(), type:pid, progName:P.name, date:today(), startedAt:Date.now(), warmup:false, stretch:false, rpe:'', note:'', step:0,
     rest:P.rest || 120, warmupTxt:P.warmup || '', stretchTxt:P.stretch || '', list:P.exercises.map(d => JSON.parse(JSON.stringify(d))), exercises:ex};
   saveDraft(); wake(true); render();
@@ -411,12 +460,32 @@ function bumpBanner(d, e) {
   const txt = b.kind === 'ref' ? `réf. ${fmt(b.prevRef)} → ${fmt(num(e.ref))} kg` : `+${fmt(b.by)} kg sur chaque série`;
   return `<div class="ban up">${icon('up', 'var(--ok)', 26)}<div><b>Charge augmentée : ${txt}</b><span>Parce que ${esc(why)}.</span><br><button class="mini s" data-act="unbump">Garder la charge d'avant</button></div></div>`;
 }
+function cycleBanner(d, e) {
+  const ci = e.info && e.info.ci; if (!ci || ci.out || !hasRef(d)) return '';
+  if (ci.kind === 'd' && d.type === 'force') return `<div class="ban inf">${icon('up', 'var(--blue)', 26)}<div><b>Semaine d'allègement (${ci.w}/${ci.total})</b><span>Charges à ${fmt(ci.pct)} % de ton 1RM et un tour sur deux : tu récupères pour mieux remonter.</span></div></div>`;
+  if (ci.kind === 't') return `<div class="ban inf">${icon('trophy', 'var(--gold)', 26)}<div><b>Semaine de test 1RM</b><span>Échauffe-toi progressivement (≈ 50, 70, 85, 92 % de ton 1RM), puis 2 à 4 essais avec 3 à 5 min de repos. Enregistre ton nouveau 1RM ci-dessous.</span></div></div>`;
+  return '';
+}
+function ormBox(d, e) {
+  if (!hasRef(d)) return '';
+  const o = ormOf(d.id), i = e.info || {}, ci = i.ci, test = ci && !ci.out && ci.kind === 't';
+  const open = test || !o || (draft.ormOpen || {})[d.id];
+  let line = o ? `1RM : <b>${fmt(o.v)} kg</b> <span class="mut">(${fdateS(o.date)})</span>` : '<span class="mut">Pas encore de 1RM enregistré</span>';
+  if (i.src === 'cycle') line += `<div class="mut">Semaine ${ci.w}/${ci.total} · ${KIND[ci.kind]} · réf. = ${fmt(ci.pct)} % du 1RM</div>`;
+  else if (i.src === 'orm') line += `<div class="mut">Charges calculées sur ton 1RM</div>`;
+  else if (d.type === 'force' && o && !(ci && !ci.out)) line += `<div class="mut">Lance un cycle (Réglages › programme) pour que la charge évolue chaque semaine.</div>`;
+  else if (!o) line += `<div class="mut">Avec un 1RM, l'appli calcule tes charges toute seule.</div>`;
+  return `<div class="refbox" style="margin-top:0">${line}${open ? `<div class="fl" style="margin-top:10px">${test ? 'Nouveau 1RM testé' : 'Ajouter un 1RM'} (${fdateS(draft.date)})</div>
+    <div class="ormrow">${stepper('orm', (draft.ormIn || {})[d.id] ?? (o ? o.v : ''), 'kg')}<button class="mini s" data-act="ormsave" style="height:46px">Enregistrer</button></div>`
+    : `<button class="mini" data-act="ormopen" style="margin-top:8px">Nouveau 1RM ?</button>`}</div>`;
+}
 function renderStep() {
   const n = draft.list.length;
   if (draft.step === 0) {
     return `<div class="card"><div class="cap">${esc(draft.progName)}${draft.editing ? ' · modification' : ''}</div><div class="exn">Début de séance</div>
       <label class="f"><span>Date</span><input type="date" data-g="date" value="${esc(draft.date)}"></label>
-      <label class="ck"><input type="checkbox" data-g="warmup" ${draft.warmup ? 'checked' : ''}> ${esc(draft.warmupTxt || 'Échauffement')}</label></div>
+      <label class="ck"><input type="checkbox" data-g="warmup" ${draft.warmup ? 'checked' : ''}> ${esc(draft.warmupTxt || 'Échauffement')}</label>
+      ${(() => { const ci = cycleAt(findProg(draft.type), draft.date); return ci && !ci.out ? `<div class="ban ${ci.kind === 'm' ? 'rec' : 'inf'}" style="margin-bottom:0">${icon(ci.kind === 't' ? 'trophy' : 'trend', KCOL[ci.kind], 26)}<div><b>Cycle : semaine ${ci.w} sur ${ci.total}</b><span>${KIND[ci.kind]} · charges de force à ${fmt(ci.pct)} % du 1RM</span></div></div>` : ''; })()}</div>
       <div class="card"><div class="mut" style="margin-bottom:6px">Au programme (${n} exercices)</div>${draft.list.map((d, i) => { const e = draft.exercises[d.id];
         return `<div class="row" style="padding:5px 0"><span style="flex:1">${i+1}. ${esc(d.name)}${e.variant ? ` <span class="tag">${esc(e.variant)}</span>` : ''}</span>${e.bump && e.bump.kind !== 'pdc' && !e.bump.reverted ? icon('up', 'var(--ok)', 18) : ''}</div>`; }).join('')}
         ${Object.values(draft.exercises).some(e => e.bump && e.bump.kind !== 'pdc' && !e.bump.reverted) ? `<div class="mut" style="margin-top:6px">${icon('up', 'var(--ok)', 14)} charge augmentée aujourd'hui</div>` : ''}</div>
@@ -439,11 +508,11 @@ function renderStep() {
   let h = `<div data-ex="${d.id}"><div class="exh">${ringSVG(e.sets.length ? nd / e.sets.length : 0, 72, 8, 'var(--ok)', `${nd}/${e.sets.length}`, `${nd} séries sur ${e.sets.length}`)}
     <div style="min-width:0"><div class="mut">Exercice ${draft.step} sur ${n}${d.sec ? ' · ' + esc(d.sec) : ''}</div><div class="exn">${esc(d.name)}</div>${d.hint ? `<div class="mut">${esc(d.hint)}</div>` : ''}</div></div>`;
   if (d.variants && d.variants.length) h += `<div class="seg" style="margin-top:12px">${d.variants.map(v => `<button data-act="var" data-v="${esc(v)}" class="${v === e.variant ? 'on' : ''}">${esc(v)}</button>`).join('')}</div>`;
-  h += bumpBanner(d, e) + `<div id="recw">${recBanner(d, e)}</div>`;
+  h += cycleBanner(d, e) + bumpBanner(d, e) + `<div id="recw">${recBanner(d, e)}</div>`;
   h += `<div class="last">${L ? `<b>Dernière fois</b> (${fdate(L.s.date)}${L.e.variant ? ', ' + esc(L.e.variant) : ''}) : ${esc(exSummary(L.e))}` : 'Première fois sur cet exercice'}</div>`;
   if (hasRef(d)) { const r = num(e.ref);
-    h += `<div class="refbox"><div class="row sp wrap"><b style="font-size:14px">Charge de référence (100 %)</b><span class="mut" data-pcts>${r ? pctTxt(e.sets, r) : 'les charges se calculent seules'}</span></div>
-      <div style="margin-top:8px;max-width:220px">${stepper('ref', e.ref, 'kg')}</div></div>`; }
+    h += `<div class="refbox"><div class="row sp wrap"><b style="font-size:14px">Charge de référence (100 %)</b><span class="mut" data-pcts>${r ? pctTxt(e.sets, r, d) : 'les charges se calculent seules'}</span></div>
+      <div style="margin-top:8px;max-width:220px">${stepper('ref', e.ref, 'kg')}</div></div>` + ormBox(d, e); }
   e.sets.forEach((s, i) => {
     const ls = lbase[i]; let delta = '';
     if (s.done && ls) { const dl = (num(s.load) || 0) - (num(ls.load) || 0), dv = (num(s.val) || 0) - (num(ls.val) || 0);
@@ -484,10 +553,11 @@ function renderHome() {
       <div><div style="font-weight:600">${esc(p.name)}</div><div style="font-size:12px;color:${ok ? 'var(--ok)' : 'var(--mut)'}">${ok ? 'objectif tenu' : g ? `encore ${g - c}` : `${c} cette semaine`}</div></div></div>`;
   }
   h += '</div></div>';
+  for (const p of db.programs) h += cycleCard(p);
   // record à battre : 1er exercice du prochain programme dont la charge prévue dépasse le record
   if (np) {
     let pick = null;
-    for (const d of np.exercises) { const pl = plan(d), cur = num(pl.ref) || Math.max(0, ...pl.sets.map(s => num(s.load) || 0)), rec = bestBefore(d.id, null, 'kg');
+    for (const d of np.exercises) { const pl = plan(d, np, today()), cur = num(pl.ref) || Math.max(0, ...pl.sets.map(s => num(s.load) || 0)), rec = bestBefore(d.id, null, 'kg');
       if (rec && cur > rec.v) { pick = {d, cur, rec}; break; } }
     if (pick) {
       const S = [...db.sessions].sort(byDate), firstS = S.find(s => s.exercises[pick.d.id] && scoreOf(s.exercises[pick.d.id])?.u === 'kg');
@@ -505,6 +575,29 @@ function renderHome() {
   if (np) h += `<button class="btn" data-act="start" data-v="${np.id}" style="margin-top:16px">Lancer la séance ${esc(np.name)}</button>`;
   h += db.programs.filter(p => p !== np && p.exercises.length).map(p => `<button class="btn alt" data-act="start" data-v="${p.id}">Séance ${esc(p.name)}</button>`).join('');
   return h;
+}
+
+function cycleCard(P) {
+  const hasF = P.exercises.some(d => d.type === 'force');
+  if (!P.cycle) return hasF ? `<div class="card li">${icon('trend', 'var(--ac)', 28)}<div class="t"><b>${esc(P.name)} : pas de cycle en cours</b><div class="mut">Lance un cycle de 6 à 8 semaines calculé sur ton 1RM.</div></div><button class="mini s" data-act="gocycle" data-v="${P.id}">Lancer</button></div>` : '';
+  const c = P.cycle, n = c.weeks.length, ci = cycleAt(P, today()), testD = addDays(c.start, (n - 1) * 7);
+  const bars = `<div class="wk">${c.weeks.map((w, i) => `<i class="${ci && !ci.out && i === ci.w - 1 ? 'on' : ''}" style="background:${KCOL[w.kind]};opacity:${ci && !ci.out && i < ci.w - 1 ? .45 : 1}" title="S${i+1} ${KIND[w.kind]}"></i>`).join('')}</div>`;
+  let head, sub;
+  if (ci.out && ci.w < 1) { head = `Cycle ${esc(P.name)} : départ le ${fdateS(c.start)}`; sub = `${n} semaines · test 1RM la semaine du ${fdateS(testD)}`; }
+  else if (ci.out) return `<div class="card li">${icon('trophy', 'var(--gold)', 28)}<div class="t"><b>Cycle ${esc(P.name)} terminé</b><div class="mut">Enregistre tes nouveaux 1RM, puis lance le cycle suivant.</div></div><button class="mini s" data-act="gocycle" data-v="${P.id}">Nouveau</button></div>`;
+  else { head = `Cycle ${esc(P.name)} · semaine ${ci.w} sur ${n}`; sub = `${KIND[ci.kind]} · charges de force à ${fmt(ci.pct)} % du 1RM`; }
+  return `<div class="card"><div class="cap">${ci.kind === 't' ? 'Semaine de test' : 'Cycle de force'}</div><div style="font-weight:700;font-size:17px;margin-top:4px">${head}</div><div class="mut">${sub}</div>${bars}
+    <div class="row sp wrap" style="margin-top:10px"><span class="mut" style="font-size:13px">Test 1RM : semaine du ${fdateS(testD)}</span><button class="mini s" data-act="ics" data-v="${P.id}">Ajouter à mon agenda</button></div></div>`;
+}
+function icsFor(P) {
+  const c = P.cycle, n = c.weeks.length, d0 = addDays(c.start, (n - 1) * 7), d1 = addDays(d0, 7), f = x => x.replace(/-/g, '');
+  const now = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+/, '');
+  const ex = P.exercises.filter(d => hasRef(d)).map(d => d.name).join(', ');
+  const txt = ['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//Muscu//FR','CALSCALE:GREGORIAN','BEGIN:VEVENT',`UID:muscu-${P.id}-${f(d0)}@muscu`,`DTSTAMP:${now}`,
+    `DTSTART;VALUE=DATE:${f(d0)}`,`DTEND;VALUE=DATE:${f(d1)}`,`SUMMARY:Test 1RM – ${P.name}`,
+    `DESCRIPTION:Fin du cycle de ${n} semaines. À tester : ${ex}. Enregistre les nouveaux 1RM dans l'appli Muscu.`.replace(/,/g, '\\,'),
+    'BEGIN:VALARM','TRIGGER:-P1D','ACTION:DISPLAY','DESCRIPTION:Semaine de test 1RM demain','END:VALARM','END:VEVENT','END:VCALENDAR'].join('\r\n');
+  download(`test-1rm-${f(d0)}.ics`, txt, 'text/calendar');
 }
 
 /* ================= Bilan de fin de séance ================= */
@@ -631,16 +724,21 @@ function renderProg() {
   if (!progEx || (!known.has(progEx) && !old[progEx])) progEx = db.programs[0]?.exercises[0]?.id || Object.keys(old)[0] || null;
   let h = `<h1 style="margin-bottom:16px">Progrès</h1><select data-act="pick" style="width:100%" aria-label="Exercice">${opts.replace(`value="${progEx}"`, `value="${progEx}" selected`)}</select>`;
   if (!progEx) return h;
+  const OR = (db.orm[progEx] || []).slice().sort((a, b) => b.date.localeCompare(a.date));
+  h += `<div class="card" style="margin-top:12px"><div class="row sp"><b>1RM</b>${OR.length ? `<span class="num" style="font-size:20px">${fmt(OR[0].v)} kg <span class="mut" style="font-family:Inter;font-weight:400">(${fdateS(OR[0].date)})</span></span>` : '<span class="mut">aucun</span>'}</div>
+    <div class="row" style="margin-top:10px"><input type="date" id="ormd" value="${today()}" style="flex:1.3" aria-label="Date du 1RM"><input id="ormv" inputmode="decimal" placeholder="kg" style="flex:1" aria-label="1RM en kg"><button class="mini s" data-act="ormadd" style="flex:none">Ajouter</button></div>
+    ${OR.length ? `<div style="margin-top:8px">${OR.map(o => `<div class="rl"><span>${fdate(o.date)}</span><span class="row" style="gap:6px"><b class="num">${fmt(o.v)} kg</b><button class="x" data-act="ormdel" data-v="${o.date}" aria-label="Supprimer ce 1RM">✕</button></span></div>`).join('')}</div>` : ''}</div>`;
   const rows = exRows(progEx);
   if (!rows.length) return h + '<p class="mut" style="margin-top:14px">Pas encore de séries validées pour cet exercice.</p>';
   const isHold = rows[rows.length-1].unit === 's', M = [];
+  if (OR.length) M.push(['orm', '1RM', 'kg']);
   if (rows.some(r => r.ref)) M.push(['ref', 'Réf. 100 %', 'kg']);
   if (rows.some(r => r.best > 0)) M.push(['best', 'Charge max', 'kg']);
   M.push(['tot', isHold ? 'Temps total' : 'Reps totales', isHold ? 's' : 'reps']);
   if (!isHold && rows.some(r => r.vol > 0)) M.push(['vol', 'Volume', 'kg']);
   if (!M.find(m => m[0] === progMetric)) progMetric = M[0][0];
   const m = M.find(x => x[0] === progMetric);
-  const pts = rows.filter(r => r[m[0]] != null && (m[0] === 'tot' || r[m[0]] > 0)).map(r => ({date:r.date, y:Math.round(r[m[0]] * 10) / 10, v:r.v}));
+  const pts = m[0] === 'orm' ? OR.slice().reverse().map(o => ({date:o.date, y:o.v})) : rows.filter(r => r[m[0]] != null && (m[0] === 'tot' || r[m[0]] > 0)).map(r => ({date:r.date, y:Math.round(r[m[0]] * 10) / 10, v:r.v}));
   const maxB = Math.max(0, ...rows.map(r => r.best)), maxR = Math.max(0, ...rows.map(r => r.ref || 0));
   h += `<div class="tg" style="margin:12px 0"><div class="tile"><small>Séances</small><b>${rows.length}</b></div>
     <div class="tile"><small>${maxR ? 'Réf. record' : 'Charge record'}</small><b>${maxR ? fmt(maxR) : maxB ? fmt(maxB) : 'PDC'}</b></div>
@@ -687,7 +785,16 @@ function renderReglages() {
         <button class="ib" data-act="exup" data-v="${i}" ${i ? '' : 'disabled'} aria-label="Monter">↑</button><button class="ib" data-act="exdown" data-v="${i}" ${i < p.exercises.length - 1 ? '' : 'disabled'} aria-label="Descendre">↓</button>
         <button class="ib" data-act="exedit" data-v="${d.id}" aria-label="Modifier">✎</button></div>`;
     });
-    return h + `<button class="btn alt" data-act="exnew">+ Ajouter un exercice</button></div>
+    h += `<button class="btn alt" data-act="exnew">+ Ajouter un exercice</button></div>`;
+    h += `<div class="card"><b>Cycle de force</b><p class="mut">Pour les exercices de type Force : charge de référence = ton 1RM × le % de la semaine. Montée de 2,5 % du 1RM par semaine, une semaine d'allègement, puis une semaine de test du 1RM.</p>`;
+    if (!p.cycle) h += `<div class="row"><label class="f" style="flex:1;margin:0"><span>Durée</span><select id="cyclen">${[6,7,8].map(n => `<option value="${n}" ${n === 7 ? 'selected' : ''}>${n} semaines</option>`).join('')}</select></label>
+      <label class="f" style="flex:1.3;margin:0"><span>Début (lundi)</span><input type="date" id="cycstart" value="${nextMonday()}"></label></div><button class="btn" data-act="cycstart">Lancer le cycle</button>`;
+    else { const ci = cycleAt(p, today());
+      h += `<label class="f"><span>Début du cycle</span><input type="date" data-cy="start" value="${esc(p.cycle.start)}"></label>
+      <table class="cyt">${p.cycle.weeks.map((w, i) => `<tr${ci && !ci.out && ci.w === i + 1 ? ' style="background:var(--in)"' : ''}><td><b>S${i+1}</b> <span class="mut">${fdateS(addDays(p.cycle.start, i * 7))}</span></td><td><span style="color:${KCOL[w.kind]};font-weight:600;font-size:14px">${KIND[w.kind]}</span></td><td style="text-align:right"><input data-cw="${i}" inputmode="decimal" value="${esc(w.pct)}" aria-label="Pourcentage semaine ${i+1}"> %</td></tr>`).join('')}</table>
+      <button class="btn alt" data-act="ics" data-v="${p.id}">Ajouter le test 1RM à mon agenda</button><button class="btn dan" data-act="cycstop">Arrêter le cycle</button>`; }
+    h += '</div>';
+    return h + `
       <button class="btn alt" data-act="progdup">Dupliquer ce programme</button><button class="btn dan" data-act="progdel">Supprimer ce programme</button>`;
   }
   let h = `<h1 style="margin-bottom:16px">Réglages</h1>
@@ -716,7 +823,7 @@ function renderExForm() {
     <p class="mut" style="margin-top:-4px">Un nom qui n'existe pas encore est ajouté à ta bibliothèque.</p>
     <label class="f"><span>Groupe / section (optionnel)</span><input data-ef="sec" value="${esc(f.sec || '')}" placeholder="ex. Antépulsion, Jambes…"></label>
     <div class="f"><span class="fl">Type</span><div class="seg">${Object.entries(TYPES).map(([k, v]) => `<button data-act="extype" data-v="${k}" class="${f.type === k ? 'on' : ''}">${v}</button>`).join('')}</div></div>
-    ${isF ? '<p class="mut">Chaque tour = 3 × 5 s excentrique à 100 % + 3 × 5 s iso à 80 % + 6 reps dynamiques à 60 %, calculés depuis ta charge de référence.</p>' : ''}
+    ${isF ? '<p class="mut">Chaque tour = 3 × 5 s excentrique à 100 % + 3 × 5 s iso à 80 % + 6 reps dynamiques à 60 % de la charge de référence. Cette référence vient de ton 1RM et de la semaine du cycle (Réglages › programme › Cycle de force).</p>' : ''}
     <label class="f"><span>${isF ? 'Nombre de tours' : 'Nombre de séries'}</span><input data-ef="nsets" inputmode="numeric" value="${esc(f.nsets)}"></label>
     ${isF ? '' : `<div class="fl" style="margin-top:10px">Objectif par série (${u})</div><div class="row">
       <input data-ef="repMin" inputmode="decimal" value="${esc(f.repMin ?? '')}" placeholder="min" style="flex:1;min-width:0" aria-label="minimum"><span class="mut">à</span>
@@ -725,6 +832,7 @@ function renderExForm() {
       <label class="f"><span>% de la charge de référence (optionnel)</span><input data-ef="pct" inputmode="decimal" value="${esc(f.pct ?? '')}" placeholder="ex. 80 → la charge se calcule depuis ton 100 %"></label>`}
     <div class="row"><label class="f" style="flex:1"><span>Charge de départ (kg)</span><input data-ef="load" inputmode="decimal" value="${esc(f.load ?? '')}" placeholder="vide = PDC"></label>
     <label class="f" style="flex:1"><span>Augmentation</span><select data-ef="step">${[0.5,1,1.25,2,2.5,5].map(v => `<option value="${v}" ${st === v ? 'selected' : ''}>+${fmt(v)} kg</option>`).join('')}</select></label></div>
+    <p class="mut" style="margin-top:-4px">${isF ? 'Pour la Force, ce pas sert à arrondir les charges calculées depuis le 1RM.' : stepHelp()}</p>
     <label class="f"><span>Repos après chaque série (s, vide = celui du programme)</span><input data-ef="rest" inputmode="numeric" value="${esc(f.rest ?? '')}"></label>
     <label class="f"><span>Variantes (séparées par des virgules, optionnel)</span><input data-ef="variants" value="${esc((f.variants || []).join(', '))}" placeholder="ex. Anneaux, Barre"></label>
     <label class="f"><span>Consigne (optionnel)</span><input data-ef="hint" value="${esc(f.hint || '')}" placeholder="ex. Charge = lest"></label></div>
@@ -735,6 +843,8 @@ function rangeHelp(f) {
   const {mn, mx} = rangeOf(f), u = f.type === 'hold' ? 's' : 'reps', st = fmt(num(f.step) || 2.5);
   if (mn != null && mx != null && mx > mn) return `Fourchette ${fmt(mn)} à ${fmt(mx)} ${u} : tu gardes la même charge tant que tu n'as pas fait ${fmt(mx)} ${u} sur <b>toutes</b> les séries. La séance d'après, la charge monte de ${st} kg et l'objectif repart à ${fmt(mn)} ${u}.`;
   return `Pour une fourchette (ex. 4 à 7), remplis aussi le max. Sans fourchette, la charge monte de ${st} kg quand toutes les séries sont réussies à l'objectif.`;
+}
+function stepHelp() { return 'Repère : +1 à 2,5 kg pour le haut du corps, +2,5 à 5 kg pour le bas du corps (environ 2 à 5 % de la charge). En dessous de 40 kg, préfère +0,5 à 1 kg.';
 }
 function download(name, text, type) {
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], {type})); a.download = name;
@@ -798,12 +908,14 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 function curEntry() { const d = curDef(); return d ? draft.exercises[d.id] : null; }
 function applyRef(card, e) {
   const r = num(e.ref), pc = card.querySelector('[data-pcts]');
-  if (pc) pc.textContent = r ? pctTxt(e.sets, r) : 'les charges se calculent seules';
-  if (r) e.sets.forEach((s, i) => { if (s.pct) { s.load = r5(r * s.pct / 100); const inp = card.querySelector(`[data-i="${i}"] input[data-f="load"]`); if (inp) inp.value = s.load; } });
+  if (pc) pc.textContent = r ? pctTxt(e.sets, r, curDef()) : 'les charges se calculent seules';
+  if (r) e.sets.forEach((s, i) => { if (s.pct) { s.load = rnd(r * s.pct / 100, curDef()); const inp = card.querySelector(`[data-i="${i}"] input[data-f="load"]`); if (inp) inp.value = s.load; } });
 }
 document.addEventListener('input', ev => {
   const t = ev.target;
   if (t.dataset.sf) { db.settings[t.dataset.sf] = t.dataset.sf === 'monthGoal' ? (num(t.value) ?? '') : t.value.trim(); save(); return; }
+  if (t.dataset.cw !== undefined) { const p = findProg(editProg); if (p && p.cycle) { p.cycle.weeks[+t.dataset.cw].pct = num(t.value) ?? ''; save(); } return; }
+  if (t.dataset.cy) { const p = findProg(editProg); if (p && p.cycle && t.value) { p.cycle.start = t.value; save(); } return; }
   if (t.dataset.pf) { const p = findProg(editProg); if (p) { p[t.dataset.pf] = ['perWeek', 'rest'].includes(t.dataset.pf) ? (num(t.value) ?? '') : t.value; save(); } return; }
   if (t.dataset.ef) { exForm[t.dataset.ef] = t.dataset.ef === 'variants' ? t.value.split(',').map(x => x.trim()).filter(Boolean) : t.value;
     const rh = $('#rangehelp'); if (rh && ['repMin', 'repMax', 'step'].includes(t.dataset.ef)) rh.innerHTML = rangeHelp(exForm); return; }
@@ -811,6 +923,7 @@ document.addEventListener('input', ev => {
   if (t.dataset.g) { draft[t.dataset.g] = t.type === 'checkbox' ? t.checked : t.value; saveDraft(); return; }
   const f = t.dataset.f; if (!f) return;
   const e = curEntry(); if (!e) return;
+  if (f === 'orm') { (draft.ormIn = draft.ormIn || {})[curDef().id] = t.value; saveDraft(); return; }
   const row = t.closest('[data-i]');
   if (row) e.sets[+row.dataset.i][f] = t.value; else e[f] = t.value;
   if (f === 'ref') applyRef(t.closest('[data-ex]'), e);
@@ -826,6 +939,7 @@ document.addEventListener('change', ev => {
       const d = JSON.parse(txt); if (!d || (!Array.isArray(d.sessions) && !Array.isArray(d.programs))) throw new Error('fichier non reconnu');
       let ns = 0, np = 0;
       if (Array.isArray(d.sessions)) { const ids = new Set(db.sessions.map(s => s.id)); for (const s of d.sessions) if (s && s.id && !ids.has(s.id)) { db.sessions.push(s); ns++; } }
+      if (d.orm && typeof d.orm === 'object') for (const id in d.orm) for (const o of d.orm[id] || []) if (o && o.date && !(db.orm[id] || []).some(x => x.date === o.date)) (db.orm[id] = db.orm[id] || []).push({date:o.date, v:o.v});
       if (Array.isArray(d.library)) for (const l of d.library) if (l && l.id && !db.library.find(x => x.id === l.id)) db.library.push({id:l.id, name:l.name});
       if (Array.isArray(d.programs)) for (const p of d.programs) {
         if (!p || !Array.isArray(p.exercises)) continue;
@@ -850,7 +964,7 @@ document.addEventListener('click', ev => {
     case 'var': e.variant = v; saveDraft(); b.parentNode.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); break;
     case 'unbump': {
       const bp = e.bump; if (!bp) break;
-      if (bp.kind === 'ref') { e.ref = bp.prevRef; e.sets.forEach(s => { if (s.pct) s.load = r5(bp.prevRef * s.pct / 100); }); }
+      if (bp.kind === 'ref') { e.ref = bp.prevRef; e.sets.forEach(s => { if (s.pct) s.load = rnd(bp.prevRef * s.pct / 100, d); }); }
       if (bp.kind === 'load') e.sets.forEach((s, i) => { if (i < bp.prevLoads.length) s.load = bp.prevLoads[i]; });
       bp.reverted = true; saveDraft(); keep(render); break; }
     case 'inc': case 'dec': {
@@ -873,7 +987,7 @@ document.addEventListener('click', ev => {
       ['editing', 'step', 'list', 'rest', 'warmupTxt', 'stretchTxt', 'startedAt'].forEach(k => delete s[k]);
       s.order = draft.list.map(x => x.id); s.savedAt = draft.editing && s.savedAt ? s.savedAt : Date.now();
       if (!draft.editing && draft.startedAt) s.duration = Math.min(300, Math.round((Date.now() - draft.startedAt) / 60000));
-      for (const id in s.exercises) delete s.exercises[id].bump;
+      for (const id in s.exercises) { delete s.exercises[id].bump; delete s.exercises[id].info; }
       const i = db.sessions.findIndex(x => x.id === s.id); if (i >= 0) db.sessions[i] = s; else db.sessions.push(s);
       save();
       const after = stats(), prevS = [...db.sessions].sort(byDate).filter(x => x.type === s.type && x.id !== s.id && byDate(x, s) < 0).pop(), wk = weekKey(s.date);
@@ -881,6 +995,25 @@ document.addEventListener('click', ev => {
         vol:volOf(s), prevVol:prevS ? volOf(prevS) : 0, done:countDone(s.exercises), total:countAll(s.exercises), dur:s.duration,
         streak:after.streak, weekMet:(after.wc[wk] || 0) >= after.gw && (before.wc[wk] || 0) < before.gw};
       draft = null; saveDraft(); wake(false); stopTimer(); tab = 'seance'; render(); scrollTo(0, 0); break; }
+    case 'ormopen': (draft.ormOpen = draft.ormOpen || {})[d.id] = true; saveDraft(); keep(render); break;
+    case 'ormsave': {
+      const v2 = num((draft.ormIn || {})[d.id] ?? b.parentNode.querySelector('input').value); if (!v2) return alert('Indique ton 1RM en kg.');
+      saveOrm(d.id, draft.date, v2); if (draft.ormIn) delete draft.ormIn[d.id]; if (draft.ormOpen) delete draft.ormOpen[d.id];
+      const ci = e.info && e.info.ci, test = ci && !ci.out && ci.kind === 't';
+      e.info = {...(e.info || {}), orm:{date:draft.date, v:v2}};
+      if (!test && d.type === 'force' && ci && !ci.out) { e.ref = rnd(v2 * ci.pct / 100, d); e.info.src = 'cycle'; }
+      else if (!test && d.type !== 'force') { e.ref = v2; e.info.src = 'orm'; }
+      if (!test && num(e.ref)) e.sets.forEach(s => { if (s.pct) s.load = rnd(num(e.ref) * s.pct / 100, d); });
+      saveDraft(); keep(render); break; }
+    case 'ormadd': {
+      const dt = $('#ormd').value, v2 = num($('#ormv').value); if (!dt || !v2) return alert('Indique la date et le 1RM en kg.');
+      saveOrm(progEx, dt, v2); keep(render); break; }
+    case 'ormdel': if (confirm('Supprimer ce 1RM ?')) { db.orm[progEx] = (db.orm[progEx] || []).filter(o => o.date !== v); save(); keep(render); } break;
+    case 'gocycle': tab = 'reglages'; rview = 'prog'; editProg = v; render(); scrollTo(0, 0); break;
+    case 'ics': icsFor(findProg(v)); break;
+    case 'cycstart': { const p = findProg(editProg), n = +$('#cyclen').value, st0 = $('#cycstart').value || nextMonday();
+      p.cycle = {start:st0, weeks:CYCLE_TPL[n].map(([pct, kind]) => ({pct, kind}))}; save(); keep(render); break; }
+    case 'cycstop': if (confirm('Arrêter ce cycle ? Tes 1RM et tes séances sont conservés.')) { delete findProg(editProg).cycle; save(); keep(render); } break;
     case 'closebilan': bilan = null; render(); scrollTo(0, 0); break;
     case 'cancel':
       if (!confirm(draft.editing ? 'Annuler les modifications ?' : 'Abandonner cette séance ? Ce qui a été saisi sera perdu.')) return;
@@ -949,18 +1082,26 @@ document.addEventListener('click', ev => {
         x.sets.forEach(st => L.push([s.date, progName(s), exName(id, x), x.variant, x.ref, st.label, st.load, st.val, st.unit, st.done ? 'oui' : 'non', x.note].map(q).join(';'))); }
       download(`muscu-${today()}.csv`, '﻿' + L.join('\n'), 'text/csv'); break; }
     case 'reset':
-      if (confirm('Effacer TOUTES les séances, programmes et exercices de cet appareil ?') && confirm('Vraiment ? Fais une sauvegarde avant si besoin.')) { db = {sessions:[], programs:seedPrograms(), library:[], settings:{}}; syncLibrary(); save(); render(); }
+      if (confirm('Effacer TOUTES les séances, programmes et exercices de cet appareil ?') && confirm('Vraiment ? Fais une sauvegarde avant si besoin.')) { db = {sessions:[], programs:seedPrograms(), library:[], settings:{}, orm:{}}; syncLibrary(); save(); render(); }
       break;
   }
 });
 function keep(fn) { const y = scrollY; fn(); scrollTo(0, y); }
 
-/* glisser à gauche / droite pour changer d'exercice */
+/* glisser : en séance → exercice précédent / suivant ; ailleurs → onglet précédent / suivant */
+const TABS = ['seance', 'histo', 'prog', 'troph', 'reglages'];
 let sx = null, sy = 0;
-document.addEventListener('touchstart', ev => { if (!(tab === 'seance' && draft) || ev.target.closest('.chips,.chartbox,input,textarea,.seg,.stp')) { sx = null; return; } sx = ev.touches[0].clientX; sy = ev.touches[0].clientY; }, {passive:true});
+document.addEventListener('touchstart', ev => {
+  if (ev.touches.length > 1 || ev.target.closest('.chips,.chartbox,input,textarea,select,.seg,.stp,.wk,[style*="overflow-x"]')) { sx = null; return; }
+  sx = ev.touches[0].clientX; sy = ev.touches[0].clientY;
+}, {passive:true});
 document.addEventListener('touchend', ev => {
-  if (sx == null || !draft) return; const dx = ev.changedTouches[0].clientX - sx, dy = ev.changedTouches[0].clientY - sy; sx = null;
-  if (Math.abs(dx) > 70 && Math.abs(dy) < 45) goStep(draft.step + (dx < 0 ? 1 : -1));
+  if (sx == null) return; const dx = ev.changedTouches[0].clientX - sx, dy = ev.changedTouches[0].clientY - sy; sx = null;
+  if (Math.abs(dx) < 70 || Math.abs(dy) > 50 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
+  if (tab === 'seance' && draft) return goStep(draft.step + (dx < 0 ? 1 : -1));
+  const i = TABS.indexOf(tab), j = i + (dx < 0 ? 1 : -1); if (j < 0 || j >= TABS.length) return;
+  tab = TABS[j]; if (tab !== 'reglages') rview = null; render(); scrollTo(0, 0);
+  const m = $('#app'); m.classList.remove('sl', 'sr'); void m.offsetWidth; m.classList.add(dx < 0 ? 'sl' : 'sr');
 }, {passive:true});
 
 if (draft) wake(true);
