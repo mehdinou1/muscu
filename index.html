@@ -87,7 +87,7 @@ label.ck{display:flex;gap:12px;align-items:center;padding:8px 0;font-weight:600}
 .tr small{display:block;font-size:11px;color:var(--mut)}
 .tr .bar{height:5px;margin:6px 10px 0}
 /* séance */
-.chips{display:flex;gap:6px;overflow-x:auto;padding:10px 14px;background:var(--card);border-top:1px solid var(--ln);scrollbar-width:none;max-width:640px;margin:0 auto;align-items:center}
+.chips{position:relative;display:flex;gap:6px;overflow-x:auto;padding:10px 14px;background:var(--card);border-top:1px solid var(--ln);scrollbar-width:none;max-width:640px;margin:0 auto;align-items:center}
 .chips::-webkit-scrollbar{display:none}
 .chip{flex:none;min-width:30px;height:30px;padding:0 10px;border-radius:15px;border:1px solid var(--ln);background:var(--in);font-size:13px;font-weight:700;color:var(--mut);display:flex;align-items:center;justify-content:center;gap:4px}
 .chip.ok{background:var(--okbg);border-color:var(--ok);color:var(--ok)}
@@ -976,12 +976,20 @@ function render() {
     pb.disabled = draft.step === 0; nb.hidden = draft.step === n + 1;
     nb.textContent = draft.step === n ? 'Fin de séance ▶' : draft.step === 0 ? 'Commencer ▶' : 'Suivant ▶';
     const d = curDef(); nb.classList.toggle('go', !d || exDone(d.id));
-    const on = $('#chips .chip.on'); if (on) on.scrollIntoView({inline:'center', block:'nearest'});
+    centerChip();
     tick();
   }
   const svg = $('.chartbox svg');
   if (svg) { svg.addEventListener('pointermove', chartHover); svg.addEventListener('pointerdown', chartHover); svg.addEventListener('pointerleave', chartLeave); }
 }
+// recentre la barre d'étapes sans jamais faire défiler la page elle-même à l'horizontale
+function centerChip() {
+  const c = $('#chips'), on = c && c.querySelector('.chip.on');
+  if (on) c.scrollLeft = on.offsetLeft - (c.clientWidth - on.offsetWidth) / 2;
+  fixX();
+}
+function fixX() { if (window.scrollX || document.documentElement.scrollLeft || document.body.scrollLeft) { document.documentElement.scrollLeft = 0; document.body.scrollLeft = 0; window.scrollTo(0, window.scrollY); } }
+['scroll', 'resize', 'orientationchange'].forEach(t => addEventListener(t, () => { if (window.scrollX) fixX(); }, {passive:true}));
 function goStep(s) { const n = draft.list.length; s = Math.max(0, Math.min(n + 1, s)); if (s === draft.step) return; draft.step = s; saveDraft(); render(); scrollTo(0, 0); }
 
 /* ================= Chrono ================= */
@@ -1216,7 +1224,7 @@ document.addEventListener('touchstart', ev => {
   sdir = null;
   const t0 = ev.touches[0];
   // ignore les bords (gestes système de retour arrière) et les zones qui défilent à l'horizontale
-  if (ev.touches.length > 1 || t0.clientX < 28 || t0.clientX > innerWidth - 28 || ev.target.closest('.chips,.chartbox,input,textarea,select,.seg,.stp,.wk,[style*="overflow-x"]')) { sx = null; return; }
+  if (ev.touches.length > 1 || t0.clientX < 28 || t0.clientX > innerWidth - 28 || ev.target.closest('.chips,.chartbox,textarea,[style*="overflow-x"]')) { sx = null; return; }
   sx = t0.clientX; sy = t0.clientY; st = Date.now();
 }, {passive:true});
 document.addEventListener('touchmove', ev => {
@@ -1234,6 +1242,7 @@ document.addEventListener('touchend', ev => {
   const m = $('#app'); m.classList.remove('sl', 'sr'); void m.offsetWidth; m.classList.add(dx < 0 ? 'sl' : 'sr');
 }, {passive:true});
 document.addEventListener('touchcancel', () => { sx = null; }, {passive:true});
+document.addEventListener('touchend', () => setTimeout(fixX, 50), {passive:true});
 
 if (draft) wake(true);
 render();

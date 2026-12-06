@@ -1,5 +1,5 @@
 // Muscu : fonctionnement hors connexion (réseau d'abord, cache en secours)
-const CACHE = 'muscu-v7';
+const CACHE = 'muscu-v8';
 const CORE = ['./', 'index.html', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(CORE)).then(() => self.skipWaiting()));
