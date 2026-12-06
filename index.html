@@ -28,6 +28,7 @@ input,select,button{min-width:0}
 .cyt{width:100%;border-collapse:collapse}
 .cyt td{padding:6px 4px;border-bottom:1px solid var(--ln)}
 .cyt input{width:80px;padding:8px;text-align:center}
+main.peekv{position:fixed;z-index:4;pointer-events:none;margin:0;overflow:hidden;background:var(--bg)}
 main.swl{animation:swl .22s ease-out}
 main.swr{animation:swr .22s ease-out}
 @keyframes swl{from{opacity:.25}to{opacity:1}}
@@ -586,7 +587,8 @@ function renderStep() {
       <div class="card"><div class="mut" style="margin-bottom:6px">Au programme (${n} exercices)</div>${draft.list.map((d, i) => { const e = draft.exercises[d.id];
         return `<div class="row" style="padding:5px 0"><span style="flex:1">${i+1}. ${esc(d.name)}${e.variant ? ` <span class="tag">${esc(e.variant)}</span>` : ''}</span>${e.bump && e.bump.kind !== 'pdc' && !e.bump.reverted ? icon('up', 'var(--ok)', 18) : ''}</div>`; }).join('')}
         ${Object.values(draft.exercises).some(e => e.bump && e.bump.kind !== 'pdc' && !e.bump.reverted) ? `<div class="mut" style="margin-top:6px">${icon('up', 'var(--ok)', 14)} charge augmentée aujourd'hui</div>` : ''}</div>
-      <button class="btn" data-act="go" data-v="1">C'est parti ▶</button>`;
+      <button class="btn" data-act="go" data-v="1">C'est parti ▶</button>
+      <button class="btn alt" data-act="cancel">${draft.editing ? 'Annuler la modification' : 'Abandonner la séance'}</button>`;
   }
   if (draft.step === n + 1) {
     const missing = draft.list.filter(d => !exDone(d.id));
@@ -689,10 +691,10 @@ function cycleCard(P, label) {
   const bars = `<div class="wk">${c.weeks.map((w, i) => `<i class="${ci && !ci.out && i === ci.w - 1 ? 'on' : ''}" style="background:${KCOL[w.kind]};opacity:${ci && !ci.out && i < ci.w - 1 ? .45 : 1}" title="S${i+1} ${KIND[w.kind]}"></i>`).join('')}</div>`;
   let head, sub;
   if (ci.out && ci.w < 1) { head = `Cycle ${esc(label)} : départ le ${fdateS(c.start)}`; sub = `${n} semaines · test 1RM la semaine du ${fdateS(testD)}`; }
-  else if (ci.out) return `<div class="card li">${icon('trophy', 'var(--gold)', 28)}<div class="t"><b>Cycle ${esc(label)} terminé</b><div class="mut">Enregistre tes nouveaux 1RM, puis lance le cycle suivant.</div></div><button class="mini s" data-act="gocycle" data-v="${P.id}">Nouveau</button></div>`;
+  else if (ci.out) return `<div class="card li">${icon('trophy', 'var(--gold)', 28)}<div class="t"><b>Cycle ${esc(label)} terminé</b><div class="mut">Enregistre tes nouveaux 1RM, puis lance le cycle suivant.</div></div><span style="display:flex;flex-direction:column;gap:6px"><button class="mini s" data-act="gocycle" data-v="${P.id}">Nouveau</button><button class="mini" data-act="cycdel" data-v="${P.id}" style="color:#ff6b6b">Supprimer</button></span></div>`;
   else { head = `Cycle ${esc(label)} · semaine ${ci.w} sur ${n}`; sub = P.profile ? `${KIND[ci.kind]}${ci.kind === 't' ? ' : test en séance A' : ` · ${label.includes('+') ? 'séances A et B' : esc(P.name)}`}` : `${KIND[ci.kind]} · charges de force à ${fmt(ci.pct)} % du 1RM`; }
   return `<div class="card"><div class="cap">${ci.kind === 't' ? 'Semaine de test' : 'Cycle de force'}</div><div style="font-weight:700;font-size:17px;margin-top:4px">${head}</div><div class="mut">${sub}</div>${bars}
-    <div class="row sp wrap" style="margin-top:10px"><span class="mut" style="font-size:13px">Test 1RM : semaine du ${fdateS(testD)}</span><button class="mini s" data-act="ics" data-v="${P.id}">Ajouter à mon agenda</button></div></div>`;
+    <div class="row sp wrap" style="margin-top:10px"><span class="mut" style="font-size:13px">Test 1RM : semaine du ${fdateS(testD)}</span><span class="row" style="gap:6px"><button class="mini s" data-act="ics" data-v="${P.id}">Agenda</button><button class="mini" data-act="cycdel" data-v="${P.id}" style="color:#ff6b6b">Supprimer</button></span></div></div>`;
 }
 function icsFor(P) {
   const c = P.cycle, n = c.weeks.length, d0 = addDays(c.start, (n - 1) * 7), d1 = addDays(d0, 7), f = x => x.replace(/-/g, '');
@@ -908,7 +910,10 @@ function renderReglages() {
     <div class="card"><label class="f" style="margin-top:0"><span>Ton prénom (accueil)</span><input data-sf="name" value="${esc(db.settings.name || '')}" placeholder="ex. Mehdi"></label>
     <label class="f"><span>Défi du mois : nombre de séances</span><input data-sf="monthGoal" inputmode="numeric" value="${esc(db.settings.monthGoal || '')}" placeholder="${Math.max(4, weekGoal() * 4)} (auto)"></label></div>
     <b style="display:block;margin:18px 0 8px">Mes programmes</b>`;
-  for (const p of db.programs) h += `<button class="btn alt big" data-act="progedit" data-v="${p.id}"><b>${esc(p.name)}</b><small>${p.exercises.length} exercices · ${num(p.perWeek) ? p.perWeek + ' / semaine · ' : ''}toucher pour modifier</small></button>`;
+  for (const p of db.programs) { const ci = cycleAt(p, today());
+    h += `<div class="card" style="display:flex;align-items:center;gap:8px;padding:12px 14px"><button data-act="progedit" data-v="${p.id}" style="flex:1;min-width:0;text-align:left;background:none;border:0;padding:4px 0"><b style="font-size:17px">${esc(p.name)}</b><small class="mut" style="display:block">${p.exercises.length} exercices${num(p.perWeek) ? ' · ' + p.perWeek + ' / semaine' : ''}${ci && !ci.out ? ` · cycle S${ci.w}/${ci.total}` : ''}</small></button>
+      ${p.cycle ? `<button class="mini" data-act="cycdel" data-v="${p.id}" style="color:#ff6b6b" aria-label="Supprimer le cycle de ${esc(p.name)}">Cycle ✕</button>` : ''}
+      <button class="ib" data-act="progdel2" data-v="${p.id}" aria-label="Supprimer le programme ${esc(p.name)}" style="color:#ff6b6b">✕</button></div>`; }
   h += `<button class="btn" data-act="prognew">+ Nouveau programme</button>
     <button class="btn alt big" data-act="libopen"><b>Bibliothèque d'exercices</b><small>${db.library.length} exercices · ajouter, renommer, supprimer</small></button>
     <b style="display:block;margin:18px 0 8px">Données</b><div class="card"><p style="margin-top:0">${db.sessions.length} séance(s) enregistrée(s).</p>
@@ -1134,6 +1139,13 @@ document.addEventListener('click', ev => {
       const dt = $('#ormd').value, v2 = num($('#ormv').value); if (!dt || !v2) return alert('Indique la date et le 1RM en kg.');
       saveOrm(progEx, dt, v2); keep(render); break; }
     case 'ormdel': if (confirm('Supprimer ce 1RM ?')) { db.orm[progEx] = (db.orm[progEx] || []).filter(o => o.date !== v); save(); keep(render); } break;
+    case 'cycdel': { const p = findProg(v); if (!p || !p.cycle) break; const key = p.cycle.start;
+      const grp = db.programs.filter(q => q === p || (p.profile && q.profile && q.cycle && q.cycle.start === key));
+      if (!confirm(`Supprimer le cycle en cours${grp.length > 1 ? ` (${grp.map(q => q.name).join(' + ')})` : ''} ? Tes séances et tes 1RM sont conservés.`)) break;
+      grp.forEach(q => delete q.cycle); save(); keep(render); break; }
+    case 'progdel2': { const p = findProg(v); if (!p) break;
+      if (!confirm(`Supprimer le programme « ${p.name} » ? Les séances déjà enregistrées et ta bibliothèque d'exercices sont conservées.`)) break;
+      db.programs = db.programs.filter(q => q !== p); save(); keep(render); break; }
     case 'gocycle': tab = 'reglages'; rview = 'prog'; editProg = v; render(); scrollTo(0, 0); break;
     case 'ics': icsFor(findProg(v)); break;
     case 'cycstart': { const p = findProg(editProg), n = +$('#cyclen').value, st0 = $('#cycstart').value || nextMonday();
@@ -1219,29 +1231,71 @@ function keep(fn) { const y = scrollY; fn(); scrollTo(0, y); }
 
 /* glisser : en séance → exercice précédent / suivant ; ailleurs → onglet précédent / suivant */
 const TABS = ['seance', 'histo', 'prog', 'troph', 'reglages'];
-let sx = null, sy = 0, st = 0, sdir = null;
-document.addEventListener('touchstart', ev => {
-  sdir = null;
-  const t0 = ev.touches[0];
-  // ignore les bords (gestes système de retour arrière) et les zones qui défilent à l'horizontale
-  if (ev.touches.length > 1 || t0.clientX < 28 || t0.clientX > innerWidth - 28 || ev.target.closest('.chips,.chartbox,textarea,[style*="overflow-x"]')) { sx = null; return; }
-  sx = t0.clientX; sy = t0.clientY; st = Date.now();
-}, {passive:true});
-document.addEventListener('touchmove', ev => {
-  if (sx == null || sdir) return;
-  const dx = ev.touches[0].clientX - sx, dy = ev.touches[0].clientY - sy;
-  if (Math.abs(dx) > 12 || Math.abs(dy) > 12) sdir = Math.abs(dx) > Math.abs(dy) * 1.5 ? 'h' : 'v'; // le premier mouvement net décide
-}, {passive:true});
-document.addEventListener('touchend', ev => {
-  if (sx == null) return;
-  const dx = ev.changedTouches[0].clientX - sx, dy = ev.changedTouches[0].clientY - sy, dt = Date.now() - st; sx = null;
-  if (sdir !== 'h' || Math.abs(dx) < 80 || Math.abs(dy) > 60 || Math.abs(dx) < Math.abs(dy) * 2 || dt > 800) return;
-  if (tab === 'seance' && draft) return goStep(draft.step + (dx < 0 ? 1 : -1));
-  const i = TABS.indexOf(tab), j = i + (dx < 0 ? 1 : -1); if (j < 0 || j >= TABS.length) return;
-  tab = TABS[j]; if (tab !== 'reglages') rview = null; render(); scrollTo(0, 0);
-  const m = $('#app'); m.classList.remove('swl', 'swr'); void m.offsetWidth; m.classList.add(dx < 0 ? 'swl' : 'swr');
-}, {passive:true});
-document.addEventListener('touchcancel', () => { sx = null; }, {passive:true});
+// glisser comme dans Zéro écart : la page suit le doigt et la page voisine apparaît à côté
+{ let sx = 0, sy = 0, dx = 0, mode = -1, el = null, pk = null, pkKey = null, nb = null, W = 1, top0 = 0, lx = 0, lt = 0, vx = 0, busy = false;
+  const G = 16, EZ = 'cubic-bezier(.22,.8,.24,1)', RM = matchMedia('(prefers-reduced-motion: reduce)');
+  const blocked = t => !!t.closest('.chips,.chartbox,textarea,select,[style*="overflow-x"],#bar,header');
+  function neighbor(dir) {
+    if (tab === 'seance' && draft && !bilan) { const v = draft.step + dir; return v >= 0 && v <= draft.list.length + 1 ? {kind:'step', v} : null; }
+    const j = TABS.indexOf(tab) + dir; return j >= 0 && j < TABS.length ? {kind:'tab', v:TABS[j]} : null;
+  }
+  function htmlFor(t) {
+    if (t.kind === 'step') { const o = draft.step; draft.step = t.v; let h = ''; try { h = renderStep(); } finally { draft.step = o; } return h; }
+    const o = tab, orv = rview, oc = chartState; tab = t.v; if (t.v !== 'reglages') rview = null;
+    let h = '';
+    try { h = t.v === 'seance' ? (draft ? renderStep() : renderHome()) : t.v === 'histo' ? renderHisto() : t.v === 'prog' ? renderProg() : t.v === 'troph' ? renderTroph() : renderReglages(); }
+    finally { tab = o; rview = orv; chartState = oc; }
+    return h;
+  }
+  const mv = (e, x, ms) => { if (!e) return; e.style.transition = ms ? `transform ${ms}ms ${EZ}` : 'none'; e.style.transform = `translate3d(${x}px,0,0)`; };
+  const clearEl = e => { if (e) { e.style.transition = ''; e.style.transform = ''; e.style.willChange = ''; } };
+  function dropPeek() { if (pk) pk.remove(); pk = null; pkKey = null; nb = null; }
+  function setPeek(dir) {
+    const key = dir; if (key === pkKey) return; dropPeek(); pkKey = key; nb = neighbor(dir); if (!nb) return;
+    const r = el.getBoundingClientRect();
+    pk = document.createElement('main'); pk.className = 'peekv'; pk.setAttribute('aria-hidden', 'true');
+    Object.assign(pk.style, {top:top0 + 'px', left:r.left + 'px', width:r.width + 'px', height:(innerHeight - top0) + 'px', willChange:'transform'});
+    pk.innerHTML = htmlFor(nb); document.body.appendChild(pk);
+  }
+  function place() { const dir = dx < 0 ? 1 : -1; setPeek(dir); const x = nb ? dx : dx * .22; mv(el, x, 0); if (pk) mv(pk, x + (dx < 0 ? W + G : -W - G), 0); }
+  function commit(t) {
+    if (t.kind === 'step') { draft.step = t.v; saveDraft(); render(); }
+    else { tab = t.v; if (tab !== 'reglages') rview = null; render(); }
+    scrollTo(0, 0); fixX();
+  }
+  document.addEventListener('touchstart', e => {
+    mode = -1; if (busy || e.touches.length !== 1) return;
+    const t = e.touches[0];
+    if (t.clientX < 24 || t.clientX > innerWidth - 24 || blocked(e.target)) return;
+    sx = lx = t.clientX; sy = t.clientY; lt = Date.now(); vx = 0; dx = 0; el = $('#app'); mode = 0;
+  }, {passive:true});
+  document.addEventListener('touchmove', e => {
+    if (mode < 0) return; const t = e.touches[0], mx = t.clientX - sx, my = t.clientY - sy;
+    if (mode === 0) {
+      if (Math.abs(mx) < 8 && Math.abs(my) < 8) return;
+      if (Math.abs(mx) <= Math.abs(my) * 1.2) { mode = -1; return; }
+      mode = 1; const r = el.getBoundingClientRect(); W = r.width;
+      top0 = Math.max($('header').getBoundingClientRect().bottom, r.top); el.style.willChange = 'transform'; pkKey = null;
+      if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+    }
+    if (e.cancelable) e.preventDefault();
+    const now = Date.now(); vx = vx * .4 + .6 * (t.clientX - lx) / Math.max(1, now - lt); lx = t.clientX; lt = now; dx = mx;
+    if (!RM.matches) place();
+  }, {passive:false});
+  const end = () => {
+    if (mode !== 1) { mode = -1; return; } mode = -1;
+    const dir = dx < 0 ? 1 : -1, target = neighbor(dir), old = el, np = pk;
+    const go = !!target && (Math.abs(dx) > W * .22 || (Math.abs(vx) > .3 && Math.abs(dx) > 20 && Math.sign(vx) === Math.sign(dx)));
+    if (RM.matches) { clearEl(old); dropPeek(); if (go) commit(target); return; }
+    busy = true;
+    if (!go) { mv(old, 0, 240); if (np) mv(np, dx < 0 ? W + G : -W - G, 240); setTimeout(() => { clearEl(old); dropPeek(); busy = false; }, 260); return; }
+    const ms = Math.round(Math.max(140, Math.min(280, (W - Math.abs(dx)) / Math.max(.001, Math.abs(vx) * 1.4))));
+    mv(old, -dir * (W + G), ms); if (np) mv(np, 0, ms);
+    setTimeout(() => { old.style.visibility = 'hidden'; clearEl(old); commit(target); dropPeek(); requestAnimationFrame(() => { old.style.visibility = ''; busy = false; }); }, ms + 20);
+  };
+  document.addEventListener('touchend', end, {passive:true});
+  document.addEventListener('touchcancel', end, {passive:true});
+}
 document.addEventListener('touchend', () => setTimeout(fixX, 50), {passive:true});
 
 if (draft) wake(true);
