@@ -15,7 +15,9 @@
 :root{--bg:#0f1216;--card:#191d23;--tx:#f1f3f6;--mut:#a3acba;--ln:#2a3039;--ac:#f2662c;--acs:#3a2219;--act:#f3c4ae;--ok:#38c172;--okbg:#14301f;--okt:#9fd8b4;--in:#12161b;--gold:#ffb020;--goldbg:#3a2a10;--blue:#6aa9ff;--fl:#ff8a3d;--hd:'Space Grotesk',Inter,system-ui,sans-serif}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html{-webkit-text-size-adjust:100%;color-scheme:dark}
-html,body{overflow-x:hidden;max-width:100%}
+html,body{overflow-x:hidden;overflow-x:clip;max-width:100%;overscroll-behavior-x:none}
+body{touch-action:pan-y pinch-zoom}
+main{overflow-x:hidden;overflow-x:clip}
 input,select,button{min-width:0}
 .row>input{flex:1}
 .wk{display:flex;gap:4px;margin-top:10px}
@@ -28,8 +30,8 @@ input,select,button{min-width:0}
 .cyt input{width:80px;padding:8px;text-align:center}
 main.sl{animation:sl .22s ease-out}
 main.sr{animation:sr .22s ease-out}
-@keyframes sl{from{transform:translateX(28px);opacity:.4}to{transform:none;opacity:1}}
-@keyframes sr{from{transform:translateX(-28px);opacity:.4}to{transform:none;opacity:1}}
+@keyframes sl{from{opacity:.25}to{opacity:1}}
+@keyframes sr{from{opacity:.25}to{opacity:1}}
 @media (prefers-reduced-motion:reduce){main.sl,main.sr{animation:none}}
 body{margin:0;font:16px/1.4 Inter,system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--tx);padding-bottom:30px}
 body.ses{padding-bottom:160px}
@@ -213,7 +215,7 @@ function seedPrograms(withOld) {
   const R6 = (sec, id, name, variants) => ({sec, id, name, type:'reps', nsets:1, repMin:6, repMax:6, step:1, variants});
   const HO = (sec, id, name, variants, s) => ({sec, id, name, type:'hold', nsets:3, repMin:s || 4, repMax:s || 4, step:1, variants});
   const C = (id, name, extra) => ({id, name, type:'cycle', step:2.5, ...(extra || {})});
-  const base = () => [C('dc','Développé couché',{hint:'Seul : barres de sécurité ou haltères'}), C('tirage','Tirage sur ventre'), C('dmil','Développé militaire'),
+  const base = () => [C('dc','Développé couché',{hint:'Seul : barres de sécurité ou haltères'}), C('tirage','Tirage sur ventre'), C('zanetti','Zanetti press',{step:1}),
     C('tractions','Tractions bras écartés',{lest:true, step:1.25, hint:'Charge = lest'}), C('dips','Dips large',{lest:true, step:1.25, hint:'Charge = lest'})];
   return [
     {id:'forceA', name:'Force A · lourde', profile:'heavy', perWeek:1, rest:240, warmup:"10' élastique + séries d'approche", stretch:"Étirements 15'",
@@ -260,6 +262,10 @@ if (!db.settings.abv) {
   if (old) { old.name = 'Force max (ancien protocole)'; old.perWeek = ''; delete old.cycle; db.programs = db.programs.filter(p => p !== old).concat(old); }
   const fresh = seedPrograms().filter(p => p.profile);
   for (const np of fresh.reverse()) if (!db.programs.find(p => p.id === np.id)) db.programs.unshift(np);
+}
+if (db.settings.abv < 2) {
+  db.settings.abv = 2;
+  for (const p of db.programs) if (p.profile) { const i = p.exercises.findIndex(d => d.id === 'dmil'); if (i >= 0) p.exercises[i] = {id:'zanetti', name:'Zanetti press', type:'cycle', step:1}; }
 }
 function syncLibrary() { for (const p of db.programs) for (const d of p.exercises) if (!db.library.find(l => l.id === d.id)) db.library.push({id:d.id, name:d.name}); }
 syncLibrary();
@@ -1197,7 +1203,7 @@ document.addEventListener('click', ev => {
         x.sets.forEach(st => L.push([s.date, progName(s), exName(id, x), x.variant, x.ref, st.label, st.load, st.val, st.unit, st.done ? 'oui' : 'non', x.note].map(q).join(';'))); }
       download(`muscu-${today()}.csv`, '﻿' + L.join('\n'), 'text/csv'); break; }
     case 'reset':
-      if (confirm('Effacer TOUTES les séances, programmes et exercices de cet appareil ?') && confirm('Vraiment ? Fais une sauvegarde avant si besoin.')) { db = {sessions:[], programs:seedPrograms(), library:[], settings:{abv:1}, orm:{}}; syncLibrary(); save(); render(); }
+      if (confirm('Effacer TOUTES les séances, programmes et exercices de cet appareil ?') && confirm('Vraiment ? Fais une sauvegarde avant si besoin.')) { db = {sessions:[], programs:seedPrograms(), library:[], settings:{abv:2}, orm:{}}; syncLibrary(); save(); render(); }
       break;
   }
 });
@@ -1205,19 +1211,29 @@ function keep(fn) { const y = scrollY; fn(); scrollTo(0, y); }
 
 /* glisser : en séance → exercice précédent / suivant ; ailleurs → onglet précédent / suivant */
 const TABS = ['seance', 'histo', 'prog', 'troph', 'reglages'];
-let sx = null, sy = 0;
+let sx = null, sy = 0, st = 0, sdir = null;
 document.addEventListener('touchstart', ev => {
-  if (ev.touches.length > 1 || ev.target.closest('.chips,.chartbox,input,textarea,select,.seg,.stp,.wk,[style*="overflow-x"]')) { sx = null; return; }
-  sx = ev.touches[0].clientX; sy = ev.touches[0].clientY;
+  sdir = null;
+  const t0 = ev.touches[0];
+  // ignore les bords (gestes système de retour arrière) et les zones qui défilent à l'horizontale
+  if (ev.touches.length > 1 || t0.clientX < 28 || t0.clientX > innerWidth - 28 || ev.target.closest('.chips,.chartbox,input,textarea,select,.seg,.stp,.wk,[style*="overflow-x"]')) { sx = null; return; }
+  sx = t0.clientX; sy = t0.clientY; st = Date.now();
+}, {passive:true});
+document.addEventListener('touchmove', ev => {
+  if (sx == null || sdir) return;
+  const dx = ev.touches[0].clientX - sx, dy = ev.touches[0].clientY - sy;
+  if (Math.abs(dx) > 12 || Math.abs(dy) > 12) sdir = Math.abs(dx) > Math.abs(dy) * 1.5 ? 'h' : 'v'; // le premier mouvement net décide
 }, {passive:true});
 document.addEventListener('touchend', ev => {
-  if (sx == null) return; const dx = ev.changedTouches[0].clientX - sx, dy = ev.changedTouches[0].clientY - sy; sx = null;
-  if (Math.abs(dx) < 70 || Math.abs(dy) > 50 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
+  if (sx == null) return;
+  const dx = ev.changedTouches[0].clientX - sx, dy = ev.changedTouches[0].clientY - sy, dt = Date.now() - st; sx = null;
+  if (sdir !== 'h' || Math.abs(dx) < 80 || Math.abs(dy) > 60 || Math.abs(dx) < Math.abs(dy) * 2 || dt > 800) return;
   if (tab === 'seance' && draft) return goStep(draft.step + (dx < 0 ? 1 : -1));
   const i = TABS.indexOf(tab), j = i + (dx < 0 ? 1 : -1); if (j < 0 || j >= TABS.length) return;
   tab = TABS[j]; if (tab !== 'reglages') rview = null; render(); scrollTo(0, 0);
   const m = $('#app'); m.classList.remove('sl', 'sr'); void m.offsetWidth; m.classList.add(dx < 0 ? 'sl' : 'sr');
 }, {passive:true});
+document.addEventListener('touchcancel', () => { sx = null; }, {passive:true});
 
 if (draft) wake(true);
 render();
