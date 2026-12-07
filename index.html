@@ -560,6 +560,27 @@ function cycleAt(P, date) {
 function ormOf(id, date) { const L = (db.orm[id] || []).filter(o => !date || o.date <= date).sort((a, b) => a.date.localeCompare(b.date)); return L[L.length - 1] || null; }
 const rnd = (x, d) => { const st = Math.min(num(d && d.step) || 2.5, 2.5); return r2(Math.round(x / st) * st); };
 function lastExIn(id, pid, excludeId) { for (const s of sorted()) if (s.id !== excludeId && s.type === pid && s.exercises[id]) return {s, e:s.exercises[id]}; return null; }
+/* Augmentation de charge relative : un % de la charge actuelle selon l'objectif et le niveau (Profil),
+   arrondi au plus petit écart de charge disponible (d.step). Repères : ACSM 2009, +2 à 10 % quand l'objectif est dépassé ;
+   les pratiquants entraînés progressent bien moins vite (powerlifters : ≈ +7,5 à 12,5 % la 1re année, ≈ +20 % en 10 ans). */
+const GOALS = {force:'Augmenter mon 1RM', muscle:'Prendre du muscle', forme:'Rester en forme'};
+const LEVELS = {deb:['Débutant', 'moins d\'1 an d\'entraînement régulier'], inter:['Intermédiaire', '1 à 3 ans'], av:['Avancé', 'plus de 3 ans, progrès lents']};
+const INC = {force:{deb:5, inter:2.5, av:1.25}, muscle:{deb:5, inter:2.5, av:2}, forme:{deb:2.5, inter:2, av:1.25}};
+const RATE = {deb:5, inter:1, av:.4}; // progression réaliste du 1RM, en % par période de 4 semaines
+const goalOf = () => db.settings.goal || (db.programs.some(p => p.profile) ? 'force' : 'muscle');
+const levelOf = () => db.settings.level || 'inter';
+const bwOf = () => num(db.settings.bw) || 70;
+function isLower(d) { const w = typeof regionsOf === 'function' ? regionsOf(d.id, d.name) : {}; return ['quads', 'hams', 'glutes', 'lowback'].some(r => (w[r] || 0) >= 1); }
+const incPct = d => INC[goalOf()][levelOf()] * (isLower(d) ? 1.5 : 1);
+// base = charge totale déplacée ; rir = marge sur la dernière série de la séance précédente
+function incFor(d, base, rir) {
+  const st = num(d.step) || 2.5, pct = incPct(d), raw = base * pct / 100;
+  let k = Math.max(0, Math.round(raw / st - .25)); // arrondi prudent : un écart de plus seulement si le % en couvre au moins les 3/4
+  if (k < 1 && rir != null && rir >= 2) k = 1; // plus petit que l'écart disponible : on monte seulement s'il restait de la marge
+  return {kg:r2(k * st), pct, raw:r2(raw), st};
+}
+const cycleGain = P => P && P.cycle ? r2(RATE[levelOf()] * P.cycle.weeks.length / 4) : 0;
+function cycleTarget(d, P) { const o = ormOf(d.id); if (!o || !P || !P.cycle) return null; return {from:o.v, to:Math.round(o.v * (1 + cycleGain(P) / 100) * 2) / 2, gain:cycleGain(P)}; }
 function planCycle(d, P, date) {
   const prof = PROFILES[P && P.profile] || PROFILES.heavy, ci = cycleAt(P, date), orm = ormOf(d.id, date), step = num(d.step) || 2.5;
   const L = lastExIn(d.id, P && P.id, draft && draft.id), le = L && L.e;
@@ -577,7 +598,7 @@ function planCycle(d, P, date) {
       const rir = exRir(le);
       load = lastLoad;
       if (!lastOk) { load = Math.max(0, r2(lastLoad - step)); info.adj = 'down'; }
-      else if (rir != null && rir >= prof.need) { load = r2(lastLoad + step); info.adj = 'up'; }
+      else if (rir != null && rir >= prof.need) { const inc = incFor(d, bwOf() + lastLoad, rir); if (inc.kg > 0) { load = r2(lastLoad + inc.kg); info.adj = 'up'; info.inc = inc; } else info.adj = 'same'; }
       else info.adj = rir == null ? 'norir' : 'same';
       if (kind === 'd') { load = Math.max(0, r2(lastLoad - 2 * step)); info.adj = 'deload'; }
     } else if (d.load !== undefined && d.load !== '') load = d.load;
@@ -630,7 +651,7 @@ function plan(d, P, date) {
     else if (orm && ref === '') { ref = rnd(orm.v * 0.85, d); info.src = 'orm85'; }
   } else if (hasRef(d)) {
     if (orm) { ref = orm.v; info.src = 'orm'; }
-    else if (ref !== '' && topReached(le)) { bump = {kind:'ref', prevRef:ref, by:step}; ref = r2(ref + step); }
+    else if (ref !== '' && topReached(le)) { const inc = incFor(d, ref, exRir(le)); if (inc.kg > 0) { bump = {kind:'ref', prevRef:ref, by:inc.kg, pct:inc.pct}; ref = r2(ref + inc.kg); } else bump = {kind:'small', ...inc}; }
   }
   const sets = base.map((s, i) => {
     const ls = lbase[i];
@@ -641,11 +662,13 @@ function plan(d, P, date) {
     return {...s, load, val, done:false};
   });
   if (!hasRef(d) && topReached(le)) {
-    const prevLoads = sets.map(s => s.load); let any = false;
-    sets.forEach(s => { if (num(s.load) > 0) { s.load = r2(num(s.load) + step); any = true; } });
-    bump = any ? {kind:'load', prevLoads, by:step} : {kind:'pdc'};
+    const prevLoads = sets.map(s => s.load), cur = Math.max(0, ...sets.map(s => num(s.load) || 0));
+    const inc = cur > 0 ? incFor(d, cur, exRir(le)) : null;
+    if (!inc) bump = {kind:'pdc'};
+    else if (inc.kg > 0) { sets.forEach(s => { if (num(s.load) > 0) s.load = r2(num(s.load) + inc.kg); }); bump = {kind:'load', prevLoads, by:inc.kg, pct:inc.pct}; }
+    else bump = {kind:'small', ...inc};
   }
-  if (bump && bump.kind !== 'pdc') sets.forEach(s => { if (s.tmin != null) s.val = s.tmin; });
+  if (bump && (bump.kind === 'load' || bump.kind === 'ref')) sets.forEach(s => { if (s.tmin != null) s.val = s.tmin; });
   if (le) le.sets.filter(x => x.extra).forEach(x => sets.push({...x, done:false}));
   return {ref, sets, bump, info, variant: le && le.variant && (d.variants || []).includes(le.variant) ? le.variant : (d.variants && d.variants[0]) || ''};
 }
@@ -918,8 +941,9 @@ function bumpBanner(d, e) {
   const R = rangeOf(d), fr = R.mx != null && R.mx !== R.mn;
   const why = fr ? `tu as atteint ${rangeTxt(R.mx, null, unitOf(d))} sur toutes les séries la dernière fois` : 'toutes tes séries étaient réussies la dernière fois';
   if (b.kind === 'pdc') return `<div class="ban inf">${icon('up', 'var(--gold)', 24)}<div><b>Objectif atteint</b><span>${esc(why[0].toUpperCase() + why.slice(1))} : ajoute du lest ou passe à une variante plus dure.</span></div></div>`;
+  if (b.kind === 'small') return `<div class="ban blu">${icon('lock', 'var(--blue)', 24)}<div><b>Objectif atteint, même charge</b><span>L'augmentation prévue (+${fmt(b.pct)} %, soit ${fmt(b.raw)} kg) est plus petite que ton plus petit écart de charge (${fmt(b.st)} kg). Elle passera dès que tu auras 2 reps de marge sur ta dernière série.</span></div></div>`;
   const txt = b.kind === 'ref' ? `réf. ${fmt(b.prevRef)} → ${fmt(num(e.ref))} kg` : `+${fmt(b.by)} kg sur chaque série`;
-  return `<div class="ban up">${icon('up', 'var(--ok)', 24)}<div><b>Charge augmentée : ${txt}</b><span>Parce que ${esc(why)}.</span><br><button class="mini s" data-act="unbump">Garder la charge d'avant</button></div></div>`;
+  return `<div class="ban up">${icon('up', 'var(--ok)', 24)}<div><b>Charge augmentée : ${txt}</b><span>Parce que ${esc(why)}. Augmentation = ${b.pct ? fmt(b.pct) + ' % de ta charge' : 'ton écart de charge'} (objectif « ${esc(GOALS[goalOf()].toLowerCase())} », niveau ${esc(LEVELS[levelOf()][0].toLowerCase())}), arrondie à tes disques.</span><br><button class="mini s" data-act="unbump">Garder la charge d'avant</button></div></div>`;
 }
 function cycleBanner(d, e) {
   const ci = e.info && e.info.ci; if (!ci || ci.out || (!hasRef(d) && d.type !== 'cycle')) return '';
@@ -927,7 +951,8 @@ function cycleBanner(d, e) {
     const pr = e.info.prof, o = ormOf(d.id);
     if (ci.kind === 'd') return `<div class="ban blu">${icon('up', 'var(--blue)', 24)}<div><b>Semaine d'allègement (${ci.w}/${ci.total})</b><span>Moins de séries et des charges plus légères : tu récupères pour arriver frais au test.</span></div></div>`;
     if (ci.kind === 't' && pr === 'tempo') return `<div class="ban inf">${icon('trophy', 'var(--gold)', 24)}<div><b>Semaine de test</b><span>Séance B légère (2 × 3 à 60 %) ou repos complet : le test du 1RM se fait en séance A.</span></div></div>`;
-    if (ci.kind === 't') return `<div class="ban inf">${icon('trophy', 'var(--gold)', 24)}<div><b>Test du ${d.lest ? 'lest max' : '1RM'}</b><span>${o && !d.lest ? `Montée : ${[[50, 5], [70, 3], [85, 1], [92.5, 1]].map(([p, r]) => `${fmt(rnd(o.v * p / 100, d))} kg × ${r}`).join(' · ')}, puis 2 à 3 essais (3 à 5 min de repos). ` : 'Monte progressivement, puis 2 à 3 essais (3 à 5 min de repos). '}Seul : barres de sécurité obligatoires. Enregistre ton résultat ci-dessous.</span></div></div>`;
+    if (ci.kind === 't') { const tg = cycleTarget(d, findProg(draft.type));
+      return `<div class="ban inf">${icon('trophy', 'var(--gold)', 24)}<div><b>Test du ${d.lest ? 'lest max' : '1RM'}</b><span>${o && !d.lest ? `Montée : ${[[50, 5], [70, 3], [85, 1], [92.5, 1]].map(([p, r]) => `${fmt(rnd(o.v * p / 100, d))} kg × ${r}`).join(' · ')}, puis les essais (3 à 5 min de repos) : ${tg ? `${fmt(rnd(o.v, d))} kg, puis ${fmt(rnd(tg.to, d) > o.v ? rnd(tg.to, d) : r2(rnd(o.v, d) + (num(d.step) || 2.5)))} kg (objectif du cycle), puis un écart de plus si c'était facile. ` : '2 à 3 essais. '}` : 'Monte progressivement, puis 2 à 3 essais (3 à 5 min de repos). '}Seul : barres de sécurité obligatoires. Enregistre ton résultat ci-dessous.</span></div></div>`; }
     return '';
   }
   if (ci.kind === 'd' && d.type === 'force') return `<div class="ban blu">${icon('up', 'var(--blue)', 24)}<div><b>Semaine d'allègement (${ci.w}/${ci.total})</b><span>Charges à ${fmt(ci.pct)} % de ton 1RM et un tour sur deux : tu récupères pour mieux remonter.</span></div></div>`;
@@ -940,7 +965,7 @@ function howBox(d, e) {
   const first = e.sets[0] || {}, wl = num(first.load);
   let top = '';
   if (d.lest) {
-    const msg = {up:`Lest +${fmt(num(d.step) || 2.5)} kg : il te restait assez de marge la dernière fois.`, down:'Lest allégé : la dernière séance était trop dure (séries incomplètes ou aucune marge).',
+    const msg = {up:`Lest +${fmt(i.inc ? i.inc.kg : num(d.step) || 2.5)} kg : il te restait assez de marge la dernière fois${i.inc ? ` (+${fmt(i.inc.pct)} % de la charge totale, poids du corps compris)` : ''}.`, down:'Lest allégé : la dernière séance était trop dure (séries incomplètes ou aucune marge).',
       same:'Même lest que la dernière fois : pas encore assez de marge pour monter.', norir:'Même lest : note ton ressenti sur chaque série pour que l\'appli ajuste.', deload:'Semaine d\'allègement : lest réduit.'}[i.adj];
     if (msg) top = `<div class="ban ${i.adj === 'up' ? 'up' : i.adj === 'down' ? 'inf' : 'blu'}">${icon(i.adj === 'down' ? 'down' : 'up', i.adj === 'up' ? 'var(--ok)' : i.adj === 'down' ? 'var(--gold)' : 'var(--blue)', 22)}<div><span>${esc(msg)}</span></div></div>`;
   }
@@ -960,12 +985,18 @@ function ormBox(d, e) {
   const open = test || !o || (draft.ormOpen || {})[d.id];
   const L1 = d.lest ? 'Lest max (1 rep)' : '1RM';
   let line = o ? `${L1} : <b>${fmt(o.v)} kg</b> <span class="mut">(${fdateS(o.date)})</span>` : '<span class="mut">Pas encore de 1RM enregistré</span>';
+  const tg = d.type === 'cycle' && !d.lest && cycleTarget(d, findProg(draft.type));
+  if (tg && !test) line += `<div class="mut">Objectif réaliste au test : ${fmt(tg.to)} kg (+${fmt(tg.gain)} %)</div>`;
+  // 1RM estimé d'après la dernière séance : si nettement au-dessus du 1RM enregistré, on propose de le mettre à jour
+  const L = lastEx(d.id, draft.id), est = !d.lest && o && L ? Math.max(0, ...L.e.sets.map(s => e1rmSet(s) || 0)) : 0;
+  const stp = num(d.step) || 2.5, estR = r2(Math.floor(est / stp) * stp);
+  const sug = !test && est && estR >= o.v * 1.025 ? `<div class="row sp" style="margin-top:8px;gap:8px"><span class="mut" style="font-size:13px">Tes séries du ${fdateS(L.s.date)} indiquent un 1RM d'environ ${fmt(estR)} kg.</span><button class="mini s" data-act="orme" data-v="${estR}" style="flex:none">Utiliser</button></div>` : '';
   if (d.type === 'cycle') line += '';
   else if (i.src === 'cycle') line += `<div class="mut">Semaine ${ci.w}/${ci.total} · ${KIND[ci.kind]} · réf. = ${fmt(ci.pct)} % du 1RM</div>`;
   else if (i.src === 'orm') line += `<div class="mut">Charges calculées sur ton 1RM</div>`;
   else if (d.type === 'force' && o && !(ci && !ci.out)) line += `<div class="mut">Lance un cycle (Séances › ✎) pour que la charge évolue chaque semaine.</div>`;
   else if (!o) line += `<div class="mut">Avec un 1RM, l'appli calcule tes charges toute seule.</div>`;
-  return `<div class="refbox">${open ? '' : `<div class="row sp"><div>${line}</div><button class="mini" data-act="ormopen" style="flex:none">${d.lest ? 'Nouveau ?' : 'Nouveau 1RM ?'}</button></div>`}${open ? `${line}<div class="fl" style="margin-top:10px">${test ? (d.lest ? 'Nouveau lest max testé' : 'Nouveau 1RM testé') : (d.lest ? 'Ajouter un lest max' : 'Ajouter un 1RM')} (${fdateS(draft.date)})</div>
+  return `<div class="refbox">${open ? '' : `<div class="row sp"><div>${line}</div><button class="mini" data-act="ormopen" style="flex:none">${d.lest ? 'Nouveau ?' : 'Nouveau 1RM ?'}</button></div>${sug}`}${open ? `${line}<div class="fl" style="margin-top:10px">${test ? (d.lest ? 'Nouveau lest max testé' : 'Nouveau 1RM testé') : (d.lest ? 'Ajouter un lest max' : 'Ajouter un 1RM')} (${fdateS(draft.date)})</div>
     <div class="ormrow">${stepper('orm', (draft.ormIn || {})[d.id] ?? (o ? o.v : ''), 'kg', 'kg')}<button class="mini s" data-act="ormsave" style="height:48px;flex:none">Enregistrer</button></div>` : ''}</div>`;
 }
 function objTxt(d, e) {
@@ -1166,7 +1197,9 @@ function cycleCard(P, label) {
   if (ci.out && ci.w < 1) { head = `Cycle ${esc(label)} : départ le ${fdateS(c.start)}`; sub = `${n} semaines · test 1RM la semaine du ${fdateS(testD)}`; }
   else if (ci.out) return `<div class="card li">${icon('trophy', 'var(--gold)', 28)}<div class="t"><b>Cycle ${esc(label)} terminé</b><div class="mut">Enregistre tes nouveaux 1RM, puis lance le cycle suivant.</div></div><span style="display:flex;flex-direction:column;gap:6px"><button class="mini s" data-act="gocycle" data-v="${P.id}">Nouveau</button><button class="mini" data-act="cycdel" data-v="${P.id}" style="color:var(--red)">Supprimer</button></span></div>`;
   else { head = `Cycle ${esc(label)} · semaine ${ci.w} sur ${n}`; sub = P.profile ? `${KIND[ci.kind]}${ci.kind === 't' ? ' : test en séance A' : ` · ${label.includes('+') ? 'séances A et B' : esc(P.name)}`}` : `${KIND[ci.kind]} · charges de force à ${fmt(ci.pct)} % du 1RM`; }
+  const cg = cycleGain(P);
   return `<div class="card"><div class="cap">${ci.kind === 't' ? 'Semaine de test' : 'Cycle de force'}</div><div style="font-weight:700;font-size:17px;margin-top:4px">${head}</div><div class="mut">${sub}</div>${bars}
+    <div class="mut" style="font-size:13px;margin-top:8px">Objectif réaliste au test : +${fmt(cg)} % sur tes 1RM (niveau ${esc(LEVELS[levelOf()][0].toLowerCase())})</div>
     <div class="row sp wrap" style="margin-top:10px"><span class="mut" style="font-size:13px">Test 1RM : semaine du ${fdateS(testD)}</span><span class="row" style="gap:6px"><button class="mini s" data-act="ics" data-v="${P.id}">Agenda</button><button class="mini" data-act="cycdel" data-v="${P.id}" style="color:var(--red)">Supprimer</button></span></div></div>`;
 }
 function icsFor(P) {
@@ -1283,7 +1316,7 @@ function setSummary(f) {
   if (f.type === 'cycle') t = 'Séries, reps et charge calculées chaque semaine sur ton 1RM' + (f.lest ? ' · lest ajusté selon ta marge' : '');
   else if (f.type === 'force') t = `${n} tour${n > 1 ? 's' : ''} excentrique / isométrie / dynamique`;
   else if (f.type === 'hold') t = `${n} maintien${n > 1 ? 's' : ''} de ${mn != null ? rangeTxt(mn, mx, 's') : '… s'}${mx != null ? ` · objectif : ${fmt(mx)} s partout` : ''}`;
-  else t = `${n} série${n > 1 ? 's' : ''} de ${mn != null ? rangeTxt(mn, mx, 'reps') : '… reps'}` + (mn != null ? (mx != null && mx > mn ? ` · +${st} kg quand tu fais ${fmt(mx)} partout` : ` · +${st} kg quand toutes sont réussies`) : '');
+  else { const ip = fmt(incPct(f)); t = `${n} série${n > 1 ? 's' : ''} de ${mn != null ? rangeTxt(mn, mx, 'reps') : '… reps'}` + (mn != null ? (mx != null && mx > mn ? ` · +${ip} % de charge quand tu fais ${fmt(mx)} partout` : ` · +${ip} % de charge quand toutes sont réussies`) : ''); }
   return t + (rest && f.type !== 'cycle' ? ` · repos ${rest >= 60 ? Math.floor(rest / 60) + (rest % 60 ? "'" + pad(rest % 60) : ' min') : rest + ' s'}` : '');
 }
 function renderSeances() {
@@ -1373,7 +1406,7 @@ function renderSet() {
     ${f.type === 'cycle' && !f.lest ? '' : `<label class="f" style="margin-bottom:0"><span>${f.type === 'cycle' ? 'Lest de départ' : 'Charge de départ'} (vide = poids du corps)</span><div style="max-width:220px">${stepper('load', f.load ?? '', 'PDC', 'kg').replace(/data-f="load"/g, 'data-ef="load"').replace(/data-act="(inc|dec)"/g, 'data-act="f$1"')}</div></label>`}</div>
     <details class="card how"><summary>Plus d'options</summary><div class="bd">
       ${f.type === 'reps' ? `<label class="f"><span>% d'une charge de référence (optionnel)</span><input data-ef="pct" inputmode="decimal" value="${esc(f.pct ?? '')}" placeholder="ex. 80 → la charge se calcule depuis ton 100 %"></label>` : ''}
-      <label class="f"><span>Augmentation de charge</span><select data-ef="step">${[0.5, 1, 1.25, 2, 2.5, 5].map(v => `<option value="${v}" ${(num(f.step) || 2.5) === v ? 'selected' : ''}>+${fmt(v)} kg</option>`).join('')}</select></label>
+      <label class="f"><span>Plus petit écart de charge possible (disques, haltères)</span><select data-ef="step">${[0.5, 1, 1.25, 2, 2.5, 5].map(v => `<option value="${v}" ${(num(f.step) || 2.5) === v ? 'selected' : ''}>${fmt(v)} kg</option>`).join('')}</select></label>
       <p class="mut" style="margin-top:-4px">${stepHelp()}</p>
       ${f.type === 'cycle' ? '' : `<label class="f"><span>Repos en secondes (vide = celui de la séance)</span><input data-ef="rest" inputmode="numeric" value="${esc(f.rest ?? '')}"></label>`}
       <label class="f"><span>Variantes (séparées par des virgules)</span><input data-ef="variants" value="${esc((f.variants || []).join(', '))}" placeholder="ex. Anneaux, Barre"></label>
@@ -1453,7 +1486,7 @@ function resizeImg(file) {
       im.src = r.result; };
     r.readAsDataURL(file); });
 }
-function stepHelp() { return 'Repère : +1 à 2,5 kg pour le haut du corps, +2,5 à 5 kg pour le bas du corps. En dessous de 40 kg, préfère +0,5 à 1 kg.'; }
+function stepHelp() { return 'L\'augmentation n\'est pas fixe : c\'est un pourcentage de ta charge selon ton objectif et ton niveau (Profil), arrondi à cet écart. Si le pourcentage donne moins que cet écart, la charge ne monte que quand il te reste 2 reps de marge.'; }
 function download(name, text, type) {
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], {type})); a.download = name;
   document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
@@ -1597,6 +1630,7 @@ function renderProg() {
   const OR = (db.orm[progEx] || []).slice().sort((a, b) => b.date.localeCompare(a.date));
   h += `<div class="card" style="margin-top:12px"><div class="row sp"><b>1RM</b>${OR.length ? `<span class="num" style="font-size:20px">${fmt(OR[0].v)} kg <span class="mut" style="font-family:Inter;font-weight:400">(${fdateS(OR[0].date)})</span></span>` : '<span class="mut">aucun</span>'}</div>
     <div class="row" style="margin-top:10px"><input type="date" id="ormd" value="${today()}" style="flex:1.3" aria-label="Date du 1RM"><input id="ormv" inputmode="decimal" placeholder="kg" style="flex:1" aria-label="1RM en kg"><button class="mini s" data-act="ormadd" style="flex:none">Ajouter</button></div>
+    ${OR.length ? `<div class="mut" style="font-size:13px;margin-top:8px">Progression réaliste pour ton niveau (${esc(LEVELS[levelOf()][0].toLowerCase())}) : ≈ +${fmt(RATE[levelOf()])} % par mois, soit +${fmt(r2(OR[0].v * RATE[levelOf()] / 100))} kg.</div>` : ''}
     ${OR.length ? `<div style="margin-top:8px">${OR.map(o => `<div class="rl"><span>${fdate(o.date)}</span><span class="row" style="gap:6px"><b class="num">${fmt(o.v)} kg</b><button class="x" data-act="ormdel" data-v="${o.date}" aria-label="Supprimer ce 1RM">✕</button></span></div>`).join('')}</div>` : ''}</div>`;
   const rows = exRows(progEx);
   if (!rows.length) return h + '<p class="mut" style="margin-top:14px">Pas encore de séries validées pour cet exercice.</p>';
@@ -1629,6 +1663,10 @@ function renderProfil() {
   return `<h1 style="margin-bottom:16px">Profil</h1>
     <div class="card"><label class="f" style="margin-top:0"><span>Ton prénom</span><input data-sf="name" value="${esc(db.settings.name || '')}" placeholder="ex. Mehdi"></label>
     <label class="f" style="margin-bottom:0"><span>Défi du mois : nombre de séances</span><input data-sf="monthGoal" inputmode="numeric" value="${esc(db.settings.monthGoal || '')}" placeholder="${Math.max(4, weekGoal() * 4)} (auto)"></label></div>
+    <div class="card"><b>Objectif principal</b><div class="seg sq" style="margin-top:10px">${Object.entries(GOALS).map(([k, l]) => `<button data-act="goal" data-v="${k}" class="${goalOf() === k ? 'on' : ''}">${{force:'Force (1RM)', muscle:'Muscle', forme:'Forme'}[k]}</button>`).join('')}</div>
+    <div class="fl" style="margin-top:14px">Ton niveau en musculation</div><div class="seg sq">${Object.entries(LEVELS).map(([k, [l]]) => `<button data-act="level" data-v="${k}" class="${levelOf() === k ? 'on' : ''}">${l}</button>`).join('')}</div>
+    <p class="mut" style="margin-bottom:0">${esc(LEVELS[levelOf()][0])} : ${esc(LEVELS[levelOf()][1])}. Quand tu atteins ton objectif de reps, la charge monte de <b>${fmt(INC[goalOf()][levelOf()])} %</b> (×1,5 pour le bas du corps), arrondi à tes disques : ≈ +${fmt(r2(INC[goalOf()][levelOf()]))} kg sur 100 kg. Progression réaliste du 1RM : ≈ +${fmt(RATE[levelOf()])} % par mois, soit +${fmt(r2(RATE[levelOf()] * 2))} % sur un cycle de 8 semaines.</p>
+    <label class="f" style="margin-bottom:0"><span>Poids du corps approximatif (exercices lestés)</span><input data-sf="bw" inputmode="decimal" value="${esc(db.settings.bw || '')}" placeholder="70 kg par défaut, une estimation suffit"></label></div>
     <div class="card"><b>Apparence</b><div class="seg sq" style="margin-top:10px">${[['auto', 'Auto'], ['light', 'Clair'], ['dark', 'Sombre']].map(([k, l]) => `<button data-act="theme" data-v="${k}" class="${th === k ? 'on' : ''}">${k === 'light' ? icon('sun', 'currentColor', 15) + ' ' : k === 'dark' ? icon('moon', 'currentColor', 15) + ' ' : ''}${l}</button>`).join('')}</div>
     <p class="mut" style="margin-bottom:0">Auto suit le réglage clair ou sombre de ton téléphone.</p></div>
     <div class="card"><b>Ressenti de chaque série</b><div class="seg sq" style="margin-top:10px">${[['rir', 'RIR'], ['rpe', 'RPE'], ['none', 'Aucun']].map(([k, l]) => `<button data-act="feeldef" data-v="${k}" class="${fe === k ? 'on' : ''}">${l}</button>`).join('')}</div>
@@ -1851,6 +1889,7 @@ document.addEventListener('click', ev => {
         streak:after.streak, weekMet:(after.wc[wk] || 0) >= after.gw && (before.wc[wk] || 0) < before.gw};
       draft = null; sesView = false; sheetOpen = false; pick = null; saveDraft(); wake(false); stopTimer(); tab = 'today'; render(); scrollTo(0, 0); break; }
     case 'ormopen': (draft.ormOpen = draft.ormOpen || {})[d.id] = true; saveDraft(); keep(render); break;
+    case 'orme': (draft.ormIn = draft.ormIn || {})[d.id] = v; // puis même traitement que l'enregistrement d'un 1RM
     case 'ormsave': {
       const v2 = num((draft.ormIn || {})[d.id] ?? b.parentNode.querySelector('input').value); if (!v2) return alert('Indique ton 1RM en kg.');
       saveOrm(d.id, draft.date, v2); if (draft.ormIn) delete draft.ormIn[d.id]; if (draft.ormOpen) delete draft.ormOpen[d.id];
@@ -1979,6 +2018,8 @@ document.addEventListener('click', ev => {
     /* profil et données */
     case 'theme': db.settings.theme = v; save(); applyTheme(); keep(render); break;
     case 'feeldef': db.settings.feel = v; save(); keep(render); break;
+    case 'goal': db.settings.goal = v; save(); keep(render); break;
+    case 'level': db.settings.level = v; save(); keep(render); break;
     case 'export': download(`muscu-sauvegarde-${today()}.json`, JSON.stringify(db, null, 1), 'application/json'); break;
     case 'exportprog': download(`muscu-seances-${today()}.json`, JSON.stringify({programs:db.programs, library:db.library.filter(l => db.programs.some(p => p.exercises.some(d => d.id === l.id)))}, null, 1), 'application/json'); break;
     case 'import': $('#file').click(); break;
