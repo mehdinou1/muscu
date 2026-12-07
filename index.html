@@ -63,7 +63,7 @@ label.ck{display:flex;gap:12px;align-items:center;padding:8px 0;font-weight:600}
 .seg{display:flex;flex-wrap:wrap;gap:6px}
 .seg button{border:1px solid var(--ln);background:var(--in);border-radius:20px;padding:8px 13px;font-size:14px;font-weight:600}
 .seg button.on{background:var(--ac);border-color:var(--ac);color:#fff}
-.seg.sq button{border-radius:10px;flex:1}
+.seg.sq button{border-radius:10px;flex:1 1 0;min-width:0;padding:9px 3px;font-size:clamp(12px,3.4vw,14px);line-height:1.2;white-space:nowrap}
 .bar{height:8px;border-radius:4px;background:var(--ln);overflow:hidden}
 .bar>div{height:100%;border-radius:4px}
 .tiles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
@@ -1665,7 +1665,7 @@ function renderProfil() {
     <label class="f" style="margin-bottom:0"><span>Défi du mois : nombre de séances</span><input data-sf="monthGoal" inputmode="numeric" value="${esc(db.settings.monthGoal || '')}" placeholder="${Math.max(4, weekGoal() * 4)} (auto)"></label></div>
     <div class="card"><b>Objectif principal</b><div class="seg sq" style="margin-top:10px">${Object.entries(GOALS).map(([k, l]) => `<button data-act="goal" data-v="${k}" class="${goalOf() === k ? 'on' : ''}">${{force:'Force (1RM)', muscle:'Muscle', forme:'Forme'}[k]}</button>`).join('')}</div>
     <div class="fl" style="margin-top:14px">Ton niveau en musculation</div><div class="seg sq">${Object.entries(LEVELS).map(([k, [l]]) => `<button data-act="level" data-v="${k}" class="${levelOf() === k ? 'on' : ''}">${l}</button>`).join('')}</div>
-    <p class="mut" style="margin-bottom:0">${esc(LEVELS[levelOf()][0])} : ${esc(LEVELS[levelOf()][1])}. Quand tu atteins ton objectif de reps, la charge monte de <b>${fmt(INC[goalOf()][levelOf()])} %</b> (×1,5 pour le bas du corps), arrondi à tes disques : ≈ +${fmt(r2(INC[goalOf()][levelOf()]))} kg sur 100 kg. Progression réaliste du 1RM : ≈ +${fmt(RATE[levelOf()])} % par mois, soit +${fmt(r2(RATE[levelOf()] * 2))} % sur un cycle de 8 semaines.</p>
+    <p class="mut" style="margin-bottom:0">${esc(LEVELS[levelOf()][0])} : ${esc(LEVELS[levelOf()][1])}. Quand tu atteins ton objectif de reps, la charge monte de <b>${fmt(INC[goalOf()][levelOf()])}&nbsp;%</b> (×1,5 pour le bas du corps), arrondi à tes disques : ≈ +${fmt(r2(INC[goalOf()][levelOf()]))} kg sur 100 kg. Progression réaliste du 1RM : ≈ +${fmt(RATE[levelOf()])} % par mois, soit +${fmt(r2(RATE[levelOf()] * 2))} % sur un cycle de 8 semaines.</p>
     <label class="f" style="margin-bottom:0"><span>Poids du corps approximatif (exercices lestés)</span><input data-sf="bw" inputmode="decimal" value="${esc(db.settings.bw || '')}" placeholder="70 kg par défaut, une estimation suffit"></label></div>
     <div class="card"><b>Apparence</b><div class="seg sq" style="margin-top:10px">${[['auto', 'Auto'], ['light', 'Clair'], ['dark', 'Sombre']].map(([k, l]) => `<button data-act="theme" data-v="${k}" class="${th === k ? 'on' : ''}">${k === 'light' ? icon('sun', 'currentColor', 15) + ' ' : k === 'dark' ? icon('moon', 'currentColor', 15) + ' ' : ''}${l}</button>`).join('')}</div>
     <p class="mut" style="margin-bottom:0">Auto suit le réglage clair ou sombre de ton téléphone.</p></div>
