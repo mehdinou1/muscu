@@ -1,5 +1,5 @@
 // Muscu : fonctionnement hors connexion (réseau d'abord, cache en secours)
-const CACHE = 'muscu-v15';
+const CACHE = 'muscu-v16';
 const CORE = ['./', 'index.html', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'favicon.svg', 'apple-touch-icon.png'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(CORE)).then(() => self.skipWaiting()));

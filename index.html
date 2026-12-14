@@ -801,7 +801,9 @@ const EK = {developpe_couche:'0042', developpe_couche_halteres:'0055', developpe
   squat:'0122', front_squat:'0138', presse_a_cuisses:'0127', hack_squat:'0123', goblet_squat:'0130', fentes:'0115', fentes_bulgares:'0132', leg_extension:'0142',
   souleve_de_terre_roumain:'0118', leg_curl:'0117', hip_thrust:'0109', pont_fessier:'0109', good_morning:'0101', abduction_machine:'0156',
   mollets_debout:'0281', mollets_assis:'0279', gainage_lateral:'0113', crunch:'0291', releves_de_jambes:'0021', roue_abdominale:'0286',
-  tractions_bras_ecartes:'0087', tractions:'0087', dips_large:'0054', dips:'0054', tirage_sur_ventre:'0026'};
+  tractions_bras_ecartes:'0087', tractions:'0087', dips_large:'0054', dips:'0054', tirage_sur_ventre:'0026',
+  hip_thrust_avec_pause:'0109', kickback_a_la_poulie:'0112', extension_a_45:'0103', step_up_halteres:'0137', elevations_laterales_a_la_poulie:'0018',
+  tirage_vertical_prise_serree:'0093', leg_curl_assis:'0117'};
 const GROUPS = BASE_LIB.map(g => g[0]);
 const GCOL = {Pectoraux:'#fde2d4', Dos:'#dbe8fb', 'Épaules':'#f6e7c8', Biceps:'#ece0f7', Triceps:'#ece0f7', Jambes:'#dcf3e4', 'Ischios et fessiers':'#dcf3e4',
   Mollets:'#dcf3e4', 'Abdos et gainage':'#fbe1ea', 'Poids du corps et gym':'#e3e6ea'};
@@ -822,7 +824,9 @@ const OVR = {souleve_de_terre:{lowback:1, glutes:1, hams:.5, traps:.5, forearms:
   abduction_machine:{glutes:1}, muscle_up:{lats:1, chest:.5, triceps:.5, biceps:.5}, pompes_en_equilibre_hspu:{delts:1, triceps:1, traps:.5},
   equilibre_atr:{delts:1, traps:.5, abs:.25}, l_sit:{abs:1, adductors:.5, triceps:.25}, front_lever:{lats:1, abs:1, delts:.25},
   back_lever:{lats:.5, chest:.5, delts:.5, biceps:.5, lowback:.5}, planche:{delts:1, chest:.5, abs:.5, triceps:.25}, dips_aux_anneaux:{chest:1, triceps:1, delts:.5},
-  gainage_planche:{abs:1, obliques:.5}, gainage_lateral:{obliques:1, abs:.5}, hollow_body:{abs:1}};
+  gainage_planche:{abs:1, obliques:.5}, gainage_lateral:{obliques:1, abs:.5}, hollow_body:{abs:1},
+  hip_thrust_avec_pause:{glutes:1, hams:.5}, kickback_a_la_poulie:{glutes:1, hams:.25}, abduction_a_la_poulie:{glutes:1}, extension_a_45:{glutes:1, hams:.5, lowback:.5},
+  step_up_halteres:{quads:1, glutes:1}, leg_curl_assis:{hams:1}, elevations_laterales_a_la_poulie:{delts:1}, tirage_vertical_prise_serree:{lats:1, biceps:.5}};
 // exercices perso : groupe et muscles devinés d'après le nom
 const RRULES = [
   [/zanetti|barre au front|extension.*triceps|triceps|kickback|prise serree|jm press/, 'Triceps', {triceps:1, chest:.25}],
@@ -1117,7 +1121,8 @@ function setsPlanned(d, P) {
   if (d.type === 'cycle') { const ci = cycleAt(P, today()), pr = PROFILES[P.profile] || PROFILES.heavy; return ci && !ci.out ? (ci.kind === 't' && P.profile === 'heavy' ? 4 : ci.sets || pr.def[1]) : pr.def[1]; }
   return (parseInt(d.nsets) || 1) * (d.type === 'force' ? 3 : 1);
 }
-function estDur(P) { const s = P.exercises.reduce((a, d) => a + setsPlanned(d, P) * ((num(d.rest) || num(P.rest) || 120) + 40), 0) + 300; return Math.max(10, Math.round(s / 300) * 5); }
+// durée estimée : séries de travail + repos, une série d'approche par exercice (≈ 90 s) et 10 min d'échauffement
+function estDur(P) { const s = P.exercises.reduce((a, d) => a + setsPlanned(d, P) * ((num(d.rest) || num(P.rest) || 120) + 40) + 90, 0) + 600; return Math.max(10, Math.round(s / 300) * 5); }
 function progMeta(P) {
   const n = P.exercises.length, ci = cycleAt(P, today());
   let m = `${n} exercice${n > 1 ? 's' : ''} · environ ${estDur(P)} min`;
